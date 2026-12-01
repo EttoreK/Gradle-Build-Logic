@@ -20,9 +20,13 @@ tasks.named('validatePlugins') {
     enableStricterValidation = true
 }
 
+tasks.withType(GroovyCompile).configureEach {
+    options.incremental = false
+}
+
 dependencies {
-    implementation libs.androidApp
-    implementation libs.androidBib
+    implementation libs.aospApp
+    implementation libs.aospBib
     implementation libs.proguard
     implementation libs.springBoot
 }

@@ -10,9 +10,9 @@ As instruções para a adição desse repositório no projeto estão em [gradle-
 
 Use `gradlew` para Windows e `./gradlew` para Unix
 
-### Android (Java)
+### AOSP (Java)
 
-1. Limpa os builds anteriores do Android:
+1. Limpa os builds anteriores dos AOSP:
 
 ```shell
 ./gradlew cleanAndroid
@@ -21,7 +21,7 @@ Use `gradlew` para Windows e `./gradlew` para Unix
 2. Sobreescreve o .classpath incluindo módulos e dependências:
 
 ```shell
-./gradlew posBuild
+./gradlew posBuildAndroid
 ```
 
 3. Monta o projeto Android (Debug e Release):
@@ -48,7 +48,7 @@ Use `gradlew` para Windows e `./gradlew` para Unix
 ./gradlew testAndroid
 ```
 
-### Desktop (C++)
+### ELF (C++)
 
 01. Sincroniza os arquivos fonte para a VM Linux via SSH:
 

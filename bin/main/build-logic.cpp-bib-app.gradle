@@ -1,0 +1,61 @@
+// Declaração dos plugins
+// plugins {}
+// Provedores de propriedades
+Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
+    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
+    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
+}
+// Diretório de build isolado por biblioteca (build/cpp/bib/<modulo>)
+Provider<String> saidaBaseProv = progPropsProv.map {
+    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+}
+Provider<String> nomeModProv = objects.property(String).convention(name)
+layout.buildDirectory.set(layout.settingsDirectory.dir(
+    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+        String sub = mod.replaceFirst('^bib-', '').replace('-', '/')
+        "${base}/cpp/bib/${sub}"
+    }
+))
+// Declaração dos plugins da biblioteca C++
+plugins.apply(libs.plugins.cppBib.get().getPluginId()) // plugin oficial cpp-library
+plugins.apply(libs.plugins.cppUnitTest.get().getPluginId())
+plugins.apply(libs.plugins.buildLogicCppAbstrato.get().getPluginId())
+plugins.apply(libs.plugins.buildLogicCppBibActions.get().getPluginId())
+
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
+    Configuration cfg -> cfg.elements 
+}
+// Configurações da biblioteca nativa
+library {
+    baseName.set(nomeModProv)
+    linkage = [Linkage.STATIC]
+    targetMachines = [
+        machines.linux.x86, machines.linux.x86_64,
+        machines.windows.x86, machines.windows.x86_64
+    ]
+
+    source.from fileTree(dir: 'src/main/cpp', include: '**/*.cpp')
+    source.from fileTree(dir: 'src/main/bib/cpp', include: '**/*.cpp')
+    publicHeaders.from 'src/main/headers'
+    privateHeaders.from 'src/main/headers'
+
+    File bibBase = layout.projectDirectory.dir('src/main/bib').asFile
+    if (bibBase.exists()) {
+        privateHeaders.from(bibBase)
+        bibBase.eachDirRecurse { File subPasta -> privateHeaders.from(subPasta) }
+    }
+
+    // Enxerga headers de bibliotecas transitivas no plugin nativo
+    privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
+        locs.collectMany { FileSystemLocation loc ->
+            File hdr = new File(loc.asFile, 'headers')
+            return hdr.exists() ? [hdr] : []
+        }
+    }
+}
+// Configuração dos Testes
+unitTest {
+    baseName.set(nomeModProv.map { "${it}Test" })
+}
+// Bibliotecas para serem usadas no código
+// dependencies {}

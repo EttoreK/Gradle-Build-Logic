@@ -1,0 +1,160 @@
+// Provedores de propriedades
+Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
+    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
+    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
+}
+Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
+    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
+    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
+}
+// Provedores de diretórios e ambiente
+Provider<Directory> projDirProv = objects.directoryProperty().convention(layout.projectDirectory)
+Provider<Directory> srcDirProv = projDirProv.map { it.dir('src') }
+Provider<Directory> mainDirProv = srcDirProv.map { it.dir('main') }
+Provider<Directory> buildDirProv = layout.buildDirectory
+Provider<Directory> instllDirProv = buildDirProv.dir('install')
+Provider<String> nomeModProv = objects.property(String).convention(name)
+Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cppStd', 'c++26') }
+Provider<String> winDiscProv = localPropsProv.map { it.getOrDefault('unidade.win', 'C') }
+Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
+    it.toLowerCase().contains('windows')
+}
+Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map {
+    it.toLowerCase().contains('linux')
+}
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath')
+    .flatMap { Configuration cfg -> cfg.elements }
+// Publica src/main como artefato consumível pelos apps e por outras bibliotecas C++
+configurations.consumable('cppBibElementos') {
+    extendsFrom(configurations.named('cppBib').get())
+    attributes {
+        attribute(
+            org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE,
+            objects.named(org.gradle.api.attributes.Usage, AuxiliarCppRecursosExternos.USO_CPP_BIB)
+        )
+    }
+    outgoing.artifact(layout.projectDirectory.dir('src/main')) {
+        type = 'directory'
+    }
+}
+// Flamas mínimas da biblioteca (sem GUI nem servidor HTTP)
+Closure<List<String>> pegaFlamasCompBib = { String alvo, String arqtt, String config ->
+    List<String> extras = (alvo.toLowerCase() == 'linux') ? ['-I/usr/include/jsoncpp'] : []
+    List<File> bibsDirs = cppBibsProv.get().collect { it.asFile }
+    return AuxiliarCppRecursosExternos.pegaFlamasComp(
+        projDirProv.get().asFile, null, alvo, arqtt, config, false, eWindowsProv.get(),
+        cppStdProv.get(), null, extras, bibsDirs
+    )
+}
+
+Closure<List<String>> pegaFlamasLinkBib = { String alvo, String arqtt, String config, Boolean eTeste 
+    ->
+    String osAlvo = alvo.toLowerCase()
+    List<String> estaticas = (osAlvo == 'windows') ? ['-ljsoncpp'] : []
+    List<String> dinamicas = (osAlvo == 'linux') ? ['-ljsoncpp'] : []
+    if (eTeste) {
+        dinamicas.addAll(
+            osAlvo == 'windows'
+                ? ['-lgtest', '-lgtest_main', '-lpthread']
+                : ['-lgtest', '-lgtest_main']
+        )
+    }
+    return AuxiliarCppRecursosExternos.pegaFlamasLink(
+        alvo, arqtt, config, estaticas, dinamicas
+    )
+}
+// Limpa o build da biblioteca
+tasks.register('cleanBib') {
+    group = 'Bib Actions'
+    description = 'Limpa o diretório de build da biblioteca C++'
+    outputs.upToDateWhen { false }
+    dependsOn tasks.named('clean')
+}
+// Compila e executa os testes unitários isolados da biblioteca (GTest)
+tasks.register('testBib') {
+    group = 'Bib Actions'
+    description = 'Compila e executa os testes unitários (GTest) da biblioteca C++'
+    inputs.dir(mainDirProv)
+    inputs.dir(srcDirProv.map { it.dir('test') }).optional()
+    inputs.files(cppBibsProv)
+    outputs.upToDateWhen { false }
+
+    doLast {
+        Directory projDir = projDirProv.get()
+        File pastaTeste = new File(projDir.asFile, 'src/test/cpp')
+        if (!pastaTeste.exists()) {
+            println ">> AVISO: Nenhum teste encontrado em ${pastaTeste.absolutePath}"
+            return
+        }
+
+        String alvo = eWindowsProv.get() ? 'Windows' : 'Linux'
+        String osAlvo = alvo.toLowerCase()
+        File testDir = new File(instllDirProv.get().asFile, "test/${osAlvo}/x86-64/lib")
+        testDir.mkdirs()
+
+        String nomeExe = eWindowsProv.get() 
+            ? "${nomeModProv.get()}Test.exe" : "${nomeModProv.get()}Test"
+        File exeTestArq = new File(testDir, nomeExe)
+
+        List<File> bibsDirs = cppBibsProv.get().collect { it.asFile }
+        List<String> fontes = AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir.asFile, false, bibsDirs, true
+        )
+        pastaTeste.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
+            if (arq.name.endsWith('.cpp')) {
+                fontes << projDir.asFile.toPath().relativize(arq.toPath())
+                    .toString().replace(File.separator, '/')
+            }
+        }
+
+        List<String> gppCmd = [
+            eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin/g++.exe" : 'g++'
+        ]
+        gppCmd.addAll(pegaFlamasCompBib(alvo, 'X86-64', 'Debug'))
+        gppCmd.addAll(fontes)
+        gppCmd.addAll(pegaFlamasLinkBib(alvo, 'X86-64', 'Debug', true))
+        gppCmd << '-o' << "\"${exeTestArq.absolutePath.replace('\\', '/')}\""
+
+        String dirDireto = eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin" : null
+        List<String> cmdComp = AuxiliarCppRecursosExternos.comandoRemoto(
+            eWindowsProv.get(), eLinuxProv.get(), osAlvo, [gppCmd.join(' ')],
+            projDir.asFile, null, null, null, dirDireto
+        )
+        Process procComp = cmdComp.execute()
+        procComp.waitForProcessOutput(System.out, System.err)
+        if (procComp.exitValue() != 0) {
+            throw new GradleException(
+                "Falha ao compilar testes da biblioteca '${nomeModProv.get()}'!"
+            )
+        }
+
+        List<String> runCmd = eWindowsProv.get()
+            ? ["cd /d \"${testDir.absolutePath}\"", '&&', nomeExe]
+            : ["cd '${testDir.absolutePath}'", '&&', "./${nomeExe}"]
+        Process procTest = AuxiliarCppRecursosExternos.comandoRemoto(
+            eWindowsProv.get(), eLinuxProv.get(), osAlvo, runCmd,
+            projDir.asFile, null, null, null, dirDireto
+        ).execute()
+        procTest.waitForProcessOutput(System.out, System.err)
+        if (procTest.exitValue() != 0) {
+            throw new GradleException("Os testes unitários de '${nomeModProv.get()}' falharam.")
+        }
+    }
+}
+// Integração com as tasks nativas do plugin cpp-library
+tasks.withType(CppCompile).configureEach {
+    String config = name.contains('Release') ? 'Release' : 'Debug'
+    String alvo = (name.contains('Windows') || name.contains('windows')) ? 'Windows' : 'Linux'
+    String arqtt = (name.contains('X86') && !name.contains('X86-64') && !name.contains('x86_64'))
+        ? 'X86' : 'X86-64'
+    compilerArgs.addAll(providers.provider { pegaFlamasCompBib(alvo, arqtt, config) })
+}
+
+tasks.withType(LinkExecutable).configureEach {
+    String config = name.contains('Release') ? 'Release' : 'Debug'
+    String alvo = (name.contains('Windows') || name.contains('windows')) ? 'Windows' : 'Linux'
+    String arqtt = (name.contains('X86') && !name.contains('X86-64') && !name.contains('x86_64'))
+        ? 'X86' : 'X86-64'
+    boolean eTeste = name.contains('Test') || name.contains('test')
+    linkerArgs.addAll(providers.provider { pegaFlamasLinkBib(alvo, arqtt, config, eTeste) })
+}

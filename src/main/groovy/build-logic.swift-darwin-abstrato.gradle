@@ -15,12 +15,17 @@ Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeito
     String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
     parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
 }
+Provider<String> saidaBaseProv = progPropsProv.map {
+    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+}
+Provider<String> nomeModProv = objects.property(String).convention(name)
 xcConfig.projDir.convention(layout.projectDirectory)
 xcConfig.rootDir.convention(layout.settingsDirectory)
 xcConfig.srcDir.convention(xcConfig.projDir.map { it.dir(AuxiliarSwiftConfiguradorXcode.MAIN_DIR) })
 xcConfig.nomeApp.convention(progPropsProv.map { it.getOrDefault('projNome', 'Modelo') })
-xcConfig.buildXDir.convention(progPropsProv.map { 
-    it.getOrDefault('buildDirSwiftDw', 'build/swift/darwin') 
+xcConfig.buildXDir.convention(saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+    String sub = mod.replaceFirst('^app-', '').replace('-', '/')
+    "${base}/swift/${sub}"
 })
 xcConfig.macDono.convention(localPropsProv.map { it.get('mac.dono') })
 xcConfig.macSede.convention(localPropsProv.map { it.get('mac.sede') })

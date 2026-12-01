@@ -22,6 +22,9 @@ Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> deployDirProv = buildDirProv.dir('distributions')
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
 Provider<Directory> genDirProv = buildDirProv.dir('tmp/generated')
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
+    Configuration cfg -> cfg.elements 
+}
 Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('windows')
 }
@@ -54,6 +57,7 @@ Closure<List<String>> comandoRemoto = { String os, List<String> entradaCmds, Str
 // Coleta as flags de compilação 
 Closure<List<String>> pegaFlamasCompWeb = { String alvo, String arqtt, String config, Boolean eRemot 
     ->
+    List<File> bibsDirs = cppBibsProv.get().collect { it.asFile }
     List<String> extras = ['-DASIO_STANDALONE']
     if (alvo.toLowerCase() == 'linux') { extras << '-I/usr/include/jsoncpp' }
     if (alvo.toLowerCase() == 'windows') {
@@ -66,7 +70,8 @@ Closure<List<String>> pegaFlamasCompWeb = { String alvo, String arqtt, String co
         alvo, arqtt, config, eRemot, eWindowsProv.get(),
         cppStdProv.get(),
         config == 'Release' ? cppEntregaOProv.get() : null,
-        extras
+        extras,
+        cppBibsProv.get().collect { it.asFile }
     )
 }
 
@@ -184,6 +189,11 @@ tasks.register('syncToLinuxWeb') {
             throw new GradleException('Falha no upload dos headers gerados!') 
         }
 
+        AuxiliarCppRecursosExternos.sincronizaBibs(
+            comandoRemoto, 'linux', sshAcesso, base, projDir.asFile,
+            cppBibsProv.get().collect { it.asFile }
+        )
+
         println '>> INFO: Sincronização C++ Web para Linux concluída!'
     }
 }
@@ -197,7 +207,8 @@ Closure<Void> cbuildWeb = { Task tarefa, String alvo, String config ->
     tarefa.description = "Compila o servidor C++ Web (${alvo} ${config})"
     tarefa.mustRunAfter tasks.named('criaAsseios')
     tarefa.inputs.dir(srcDirProv.map { it.dir('main') })
-    tarefa.inputs.dir(genDirProv)
+    tarefa.inputs.dir genDirProv
+    tarefa.inputs.files cppBibsProv
     if (eRemoto) {
         tarefa.inputs.files(tasks.named('syncToLinuxWeb'))
     } else {
@@ -225,7 +236,9 @@ Closure<Void> cbuildWeb = { Task tarefa, String alvo, String config ->
         }
 
         gppFlamas.addAll(pegaFlamasCompWeb(alvo, 'X86-64', config, eRemoto))
-        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(projDir.asFile))
+        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir.asFile, eRemoto, cppBibsProv.get().collect { it.asFile }
+        ))
         gppFlamas.addAll(pegaFlamasLinkWeb(alvo, 'X86-64', config, false))
 
         File saidaLocal = saidaLocalProv.get().asFile
@@ -320,6 +333,7 @@ tasks.register('testWeb') {
     inputs.files(tasks.named('criaAsseios'))
     inputs.dir(srcDirProv.map { it.dir('main') })
     inputs.dir(srcDirProv.map { it.dir('test') })
+    inputs.files cppBibsProv
     outputs.upToDateWhen { false }
 
     doLast {
@@ -333,17 +347,15 @@ tasks.register('testWeb') {
             ? "${appNomeProv.get()}WebTest.exe" : "${appNomeProv.get()}WebTest"
         File exeTestArq = new File(testDir, nomeExe)
 
-        List<String> fontes = []
-        ['src/main/cpp', 'src/main/bib/cpp', 'src/test/cpp'].each { String sub ->
-            File pasta = new File(projDir.asFile, sub)
-            if (pasta.exists()) {
-                pasta.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
-                    if (arq.name.endsWith('.cpp') && arq.name != 'app.cpp' && arq.name != 'main.cpp'
-                    ) {
-                        fontes << projDir.asFile.toPath().relativize(
-                            arq.toPath()
-                        ).toString().replace(File.separator, '/')
-                    }
+        List<String> fontes = AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir.asFile, false, cppBibsProv.get().collect { it.asFile }, true
+        )
+        File pastaTeste = new File(projDir.asFile, 'src/test/cpp')
+        if (pastaTeste.exists()) {
+            pastaTeste.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
+                if (arq.name.endsWith('.cpp')) {
+                    fontes << projDir.asFile.toPath().relativize(arq.toPath())
+                        .toString().replace(File.separator, '/')
                 }
             }
         }

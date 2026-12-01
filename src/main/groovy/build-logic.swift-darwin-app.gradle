@@ -1,7 +1,7 @@
 // Declaração dos plugins
 // plugins {}
 plugins.apply(libs.plugins.xcodeProj.get().getPluginId()) // cria Xcode projs básicos e limitados
-plugins.apply(libs.plugins.buildLogicSwiftDarwinGeral.get().getPluginId()) // configurações gerais
+plugins.apply(libs.plugins.buildLogicSwiftAbstrato.get().getPluginId()) // configurações gerais
 plugins.apply(libs.plugins.buildLogicSwiftDarwinActions.get().getPluginId()) // ações de build
 // Atalhos para facilitar a leitura
 Object ver = libs.versions

@@ -21,6 +21,9 @@ Provider<String> cppEntregaOProv = progPropsProv.map { it.getOrDefault('cppEntre
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
 Provider<Directory> genDirProv = buildDirProv.dir('tmp/generated')
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
+    Configuration cfg -> cfg.elements 
+}
 Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('windows')
 }
@@ -110,7 +113,8 @@ Closure<List<String>> pegaFlamasComp = { String alvo, String arqtt, String confi
         alvo, arqtt, config, eRemot, eWindowsProv.get(),
         cppStdProv.get(),
         config == 'Release' ? cppEntregaOProv.get() : null,
-        extras
+        extras,
+        cppBibsProv.get().collect { it.asFile }
     )
 }
 // Coleta as flamas de Linkagem
@@ -205,7 +209,7 @@ Closure<List<String>> pegaFlamasLink = { String alvo, String arqtt, String confi
 }
 // Envia os arquivos para a máquina virtual Linux
 tasks.register('syncToLinux') {
-    group = 'Desktop Actions'
+    group = 'ELF Actions'
     description = 'Sincroniza os arquivos fonte para a VM Linux via SSH'
     onlyIf { eWindowsProv.get() }
     // Regras de inputs
@@ -213,6 +217,7 @@ tasks.register('syncToLinux') {
     inputs.files(tasks.named('criaAsseios'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
+    inputs.files cppBibsProv
     outputs.upToDateWhen { true } // executa só 1 vez
     
     doFirst {
@@ -253,13 +258,18 @@ tasks.register('syncToLinux') {
             ]).execute(null, projDir.asFile)
             scpIco.waitForProcessOutput(System.out, System.err)
         }
+
+        AuxiliarCppRecursosExternos.sincronizaBibs(
+            comandoRemoto, 'linux', sshAcesso, base, projDir.asFile,
+            cppBibsProv.get().collect { it.asFile }
+        )
         
         println '>> INFO: Sincronização para Linux concluída!'
     }
 }
 // Envia os arquivos para a máquina virtual Windows
 tasks.register('syncToWindows') {
-    group = 'Desktop Actions'
+    group = 'ELF Actions'
     description = 'Sincroniza os arquivos fonte para a VM Windows via SSH'
     onlyIf { eLinuxProv.get() }
     mustRunAfter tasks.named('criaAsseios') // roda a closure geradora antes de compilar
@@ -309,12 +319,17 @@ tasks.register('syncToWindows') {
             scpIco.waitForProcessOutput(System.out, System.err)
         }
 
+        AuxiliarCppRecursosExternos.sincronizaBibs(
+            comandoRemoto, 'windows', sshAcesso, base, projDir.asFile,
+            cppBibsProv.get().collect { it.asFile }
+        )
+
         println '>> INFO: Sincronização para Windows concluída!'
     }
 }
 // Limpa o ambiente para melhores resultados
-tasks.register('cleanDesktop') {
-    group = 'Desktop Actions'
+tasks.register('cleanELF') {
+    group = 'ELF Actions'
     description = 'Limpa os diretórios de build C++ localmente e nas VMs (via SSH)'
 
     doLast {
@@ -456,11 +471,12 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
     String appDir = "main/${config}/${alvo}/${arqtt}/lib".toLowerCase()
     Boolean ehLocal = true
 
-    tarefa.group = 'Desktop Actions'
+    tarefa.group = 'ELF Actions'
     tarefa.description = "Compila nativamente via SSH em ${alvo}-${arqtt}"
     tarefa.mustRunAfter tasks.named('criaAsseios')
     tarefa.mustRunAfter tasks.named(osAlvo == 'windows' ? 'winIco' : 'linIco')
     tarefa.inputs.dir(srcDirProv.map { it.dir('main') })
+    tarefa.inputs.files cppBibsProv
     // O build aguarda o Sync, se for remoto, ou a Geração, se for local
     if (osAlvo == 'windows' && eLinuxProv.get()) {
         tarefa.inputs.files(tasks.named('syncToWindows'))
@@ -498,7 +514,9 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
         }
         
         gppFlamas.addAll(pegaFlamasComp(alvo, arqtt, config, !ehLocal)) // injeção de flags
-        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(projDir.asFile))
+        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir.asFile, !ehLocal, cppBibsProv.get().collect { it.asFile }
+        ))
 
         String appNome = appNomeProv.get()
         String nomeExe = alvo == 'Windows' ? "${appNome}.exe" : appNome
@@ -572,7 +590,7 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
     String buildNome = "build${alvo == 'Windows' ? 'Win' : 'Lin'}${arqtt == 'X86' ? '32' : '64'}"
     String tarefaBuildNome = "${buildNome}${config == 'Release' ? 'Release' : ''}"
 
-    tarefa.group = 'Desktop Actions'
+    tarefa.group = 'ELF Actions'
     tarefa.description = "Executa o binário ${alvo}-${arqtt}"
     tarefa.mustRunAfter(tasks.named(tarefaBuildNome))
     tarefa.inputs.files(tasks.named(tarefaBuildNome))
@@ -652,10 +670,11 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
     String tarefaNativaNome = "installTest${alvo}${arqtt}"
     String buildNome = "build${alvo == 'Windows' ? 'Win' : 'Lin'}${arqtt == 'X86' ? '32' : '64'}"
 
-    tarefa.group = 'Desktop Actions'
+    tarefa.group = 'ELF Actions'
     tarefa.description = "Executa os testes unitários em ${alvo}-${arqtt}"
     tarefa.inputs.files(tasks.named("${buildNome}${config == 'Release' ? 'Release' : ''}"))
     tarefa.inputs.dir(srcDirProv.map { it.dir('test') })
+    tarefa.inputs.files cppBibsProv 
     if (tasks.findByName(tarefaNativaNome)) {
         tarefa.inputs.files(tasks.named(tarefaNativaNome))
         tarefa.mustRunAfter tasks.named(tarefaNativaNome)
@@ -685,6 +704,7 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
                 "\$(find src/main/cpp -name '*.cpp' ! -name 'app.cpp')",
                 "\$(find src/main/bib/cpp -name '*.cpp' 2>/dev/null || true)",
                 "\$(find src/test/cpp -name '*.cpp')",
+                "\$(find bibs -path '*/cpp/*.cpp' 2>/dev/null || true)",
                 '-o', "'${dirRemoto}/${nomeExe}'"
             )
             gppTestcmds.addAll(pegaFlamasLink(alvo, arqtt, config, true))
@@ -817,7 +837,7 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
 }
 // Tarefa Mestra que administra a Closure
 tasks.register('winIco') {
-    group = 'Desktop Actions'
+    group = 'ELF Actions'
     description = 'Administra a conversão e compilação do ícone do Windows'
 
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }
@@ -841,7 +861,7 @@ tasks.register('winIco') {
 }
 // Tarefa para o ícone do Linux
 tasks.register('linIco') {
-    group = 'Desktop Actions'
+    group = 'ELF Actions'
     description = 'Gera o ícone PNG do aplicativo para Linux'
 
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }

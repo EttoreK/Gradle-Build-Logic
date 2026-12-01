@@ -3,15 +3,22 @@ Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDe
     parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
 }
 // Define o diretório de build usando o nome dinâmico da pasta
+Provider<String> saidaBaseProv = progPropsProv.map {
+    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+}
+Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
-    progPropsProv.map { it.getOrDefault('buildDirCppDkt', 'build/cpp/desktop') }
+    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+        String sub = mod.replaceFirst('^app-', '').replace('-', '/')
+        "${base}/cpp/${sub}"
+    }
 ))
 // Declaração dos plugins da app
 // plugins {}
 plugins.apply(libs.plugins.cppApp.get().getPluginId()) // permite a criação de aplicações c++
 plugins.apply(libs.plugins.cppUnitTest.get().getPluginId()) // permite o teste de aplicações c++
-plugins.apply(libs.plugins.buildLogicCppGeral.get().getPluginId()) // configurações gerais do C++
-plugins.apply(libs.plugins.buildLogicCppDesktopActions.get().getPluginId()) // ações de build
+plugins.apply(libs.plugins.buildLogicCppAbstrato.get().getPluginId()) // configurações gerais do C++
+plugins.apply(libs.plugins.buildLogicCppElfActions.get().getPluginId()) // ações de build
 
 Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
 // Configurações da aplicação
@@ -33,6 +40,39 @@ application {
         privateHeaders.from(bibBase) // Adiciona a raiz do bib
         bibBase.eachDirRecurse { subPasta ->
             privateHeaders.from(subPasta) // Adiciona cada subpasta encontrada dinamicamente
+        }
+    }
+
+    Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named(
+        'cppBibClasspath'
+    ).flatMap { Configuration cfg -> cfg.elements }
+
+    source.from cppBibsProv.map { Set<FileSystemLocation> locs ->
+        locs.collectMany { FileSystemLocation loc ->
+            List<File> arqs = []
+            ['cpp', 'bib/cpp'].each { String sub ->
+                File pasta = new File(loc.asFile, sub)
+                if (pasta.exists()) {
+                    pasta.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
+                        if (arq.name.endsWith('.cpp')) { arqs << arq }
+                    }
+                }
+            }
+            return arqs
+        }
+    }
+
+    privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
+        locs.collectMany { FileSystemLocation loc ->
+            List<File> dirs = []
+            File hdr = new File(loc.asFile, 'headers')
+            if (hdr.exists()) { dirs << hdr }
+            File bib = new File(loc.asFile, 'bib')
+            if (bib.exists()) {
+                dirs << bib
+                bib.eachDirRecurse { File sub -> dirs << sub }
+            }
+            return dirs
         }
     }
 }

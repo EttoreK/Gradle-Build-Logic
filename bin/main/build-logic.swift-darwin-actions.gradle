@@ -1,6 +1,6 @@
 // Declaração dos plugins
 // plugins {}
-plugins.apply(libs.plugins.buildLogicSwiftDarwinGeral.get().getPluginId())
+plugins.apply(libs.plugins.buildLogicSwiftAbstrato.get().getPluginId())
 // application {} // Define configurações do swift-application (incompativel com gradle 9 [11/2025])
 // Atalhos para facilitar a leitura
 Object xcConfig = extensions.getByType(AuxiliarSwiftConfiguradorXcode)

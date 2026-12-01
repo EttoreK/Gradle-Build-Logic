@@ -4,6 +4,11 @@ import java.nio.file.StandardCopyOption
 import org.gradle.api.GradleException
 
 abstract class AuxiliarCppRecursosExternos {
+    static final String USO_CPP_BIB = 'cpp-bib-fontes'
+    // Extrai o nome da biblioteca a partir de <bib>/src/main
+    static String nomeBib(File bibMainDir) {
+        return bibMainDir.parentFile?.parentFile?.name ?: bibMainDir.name
+    }
     // Encapsula comandos locais (Windows/Linux) ou remotos via SSH para a VM
     static List<String> comandoRemoto(boolean eWindows, boolean eLinux, String osAlvo,
         List<String> entradaCmds, File projDir, String dono, String sede, String dirRemoto,
@@ -176,9 +181,7 @@ abstract class AuxiliarCppRecursosExternos {
             if (valor instanceof Number || valor instanceof Boolean) {
                 sb.append("#define ${chave} ${valor}\n")
             } else {
-                String escapado = String.valueOf(valor)
-                    .replace('\\', '\\\\')
-                    .replace('"', '\\"')
+                String escapado = String.valueOf(valor).replace('\\', '\\\\').replace('"', '\\"')
                 sb.append("#define ${chave} \"${escapado}\"\n")
             }
         }
@@ -188,8 +191,10 @@ abstract class AuxiliarCppRecursosExternos {
             propHpp.text = conteudo
         }
     }
-    // Coleta flags -I de todas as subpastas de src/main/bib
-    static List<String> coletaIncludesBib(File projDir, boolean eRemoto) {
+    // Coleta flamas -I de src/main/bib e das bibliotecas declaradas em cppBib
+    static List<String> coletaIncludesBib(
+        File projDir, boolean eRemoto, List<File> bibsDirs = []
+    ) {
         List<String> flamas = []
         File bibDir = new File(projDir, 'src/main/bib')
         if (bibDir.exists()) {
@@ -202,28 +207,120 @@ abstract class AuxiliarCppRecursosExternos {
                 }
             }
         }
+
+        bibsDirs.each { File bibMainDir ->
+            if (!bibMainDir.exists()) { return }
+            String nome = nomeBib(bibMainDir)
+
+            File hdrDir = new File(bibMainDir, 'headers')
+            if (hdrDir.exists()) {
+                flamas << (
+                    eRemoto ? "-Ibibs/${nome}/src/main/headers"
+                    : "-I${hdrDir.absolutePath.replace(File.separator, '/')}"
+                )
+            }
+
+            File subBibDir = new File(bibMainDir, 'bib')
+            if (subBibDir.exists()) {
+                flamas << (
+                    eRemoto ? "-Ibibs/${nome}/src/main/bib"
+                    : "-I${subBibDir.absolutePath.replace(File.separator, '/')}"
+                )
+                subBibDir.eachDirRecurse { File dir ->
+                    if (eRemoto) {
+                        String rel = bibMainDir.toPath().relativize(dir.toPath()).toString()
+                        flamas << "-Ibibs/${nome}/src/main/${rel.replace(File.separator, '/')}"
+                    } else {
+                        flamas << "-I${dir.absolutePath.replace(File.separator, '/')}"
+                    }
+                }
+            }
+        }
         return flamas
     }
-    // Coleta os arquivos .cpp de src/main/cpp e src/main/bib/cpp
-    static List<String> coletaFontesCpp(File projDir) {
+    // Coleta arquivos .cpp locais e das bibliotecas declaradas em cppBib
+    static List<String> coletaFontesCpp(
+        File projDir,
+        boolean eRemoto = false,
+        List<File> bibsDirs = [],
+        boolean ignorarEntryPoint = false
+    ) {
         List<String> fontes = []
         ['src/main/cpp', 'src/main/bib/cpp'].each { String subDir ->
             File pasta = new File(projDir, subDir)
             if (pasta.exists()) {
                 pasta.eachFileRecurse(FileType.FILES) { File arq ->
-                    if (arq.name.endsWith('.cpp')) {
-                        fontes << projDir.toPath().relativize(arq.toPath())
-                            .toString().replace(File.separator, '/')
+                    if (!arq.name.endsWith('.cpp')) { return }
+                    if (ignorarEntryPoint && arq.name in ['main.cpp', 'app.cpp']) { return }
+                    fontes << projDir.toPath().relativize(arq.toPath()).toString().replace(
+                        File.separator, '/'
+                    )
+                }
+            }
+        }
+
+        bibsDirs.each { File bibMainDir ->
+            if (!bibMainDir.exists()) { return }
+            String nome = nomeBib(bibMainDir)
+            ['cpp', 'bib/cpp'].each { String subDir ->
+                File pasta = new File(bibMainDir, subDir)
+                if (pasta.exists()) {
+                    pasta.eachFileRecurse(FileType.FILES) { File arq ->
+                        if (!arq.name.endsWith('.cpp')) { return }
+                        if (eRemoto) {
+                            String rel = bibMainDir.toPath().relativize(arq.toPath()).toString()
+                            fontes << "bibs/${nome}/src/main/${rel.replace(File.separator, '/')}"
+                        } else {
+                            fontes << arq.absolutePath.replace(File.separator, '/')
+                        }
                     }
                 }
             }
         }
         return fontes
     }
-    // Flamas mínimas de compilação; plugins e usuário adicionam o resto via flamasExtras
-    static List<String> pegaFlamasComp(File projDir, File genDir, String alvo, String arqtt,
+    // Envia cada biblioteca C++ para <baseRemota>/bibs/<nome>/src/main via SCP
+    static void sincronizaBibs(
+        Closure<List<String>> executaRemoto,
+        String osAlvo,
+        String sshAcesso,
+        String baseRemota,
+        File projDir,
+        List<File> bibsDirs
+    ) {
+        if (!bibsDirs) { return }
+
+        bibsDirs.each { File bibMainDir ->
+            if (!bibMainDir.exists()) { return }
+            String nome = nomeBib(bibMainDir)
+            String destinoDir = "${baseRemota}/bibs/${nome}/src"
+
+            String cmdDir = (osAlvo == 'windows')
+                ? "if not exist \"${destinoDir.replace('/', '\\')}\" mkdir \"${destinoDir.replace('/', '\\')}\""
+                : "mkdir -p '${destinoDir}'"
+            Process procMk = executaRemoto(osAlvo, [cmdDir]).execute()
+            procMk.waitForProcessOutput(System.out, System.err)
+            if (procMk.exitValue() != 0) {
+                throw new GradleException("Falha ao preparar pasta remota da biblioteca '${nome}'!")
+            }
+
+            println ">> INFO: [${osAlvo.capitalize()}] Enviando biblioteca '${nome}'..."
+            Process procScp = ([
+                'scp', '-r', '-p',
+                bibMainDir.absolutePath.replace(File.separator, '/'),
+                "${sshAcesso}:${destinoDir}/"
+            ]).execute(null, projDir)
+            procScp.waitForProcessOutput(System.out, System.err)
+            if (procScp.exitValue() != 0) {
+                throw new GradleException("Falha no upload da biblioteca '${nome}'!")
+            }
+        }
+    }
+    // Flamas mínimas de compilação (aceita genDir nulo para bibliotecas sem asseios)
+    static List<String> pegaFlamasComp(
+        File projDir, File genDir, String alvo, String arqtt,
         String config, boolean eRemoto, boolean eWindowsHost, String stdCpp = 'c++26',
-        String otimizacao = null, List<String> flamasExtras = []
+        String otimizacao = null, List<String> flamasExtras = [], List<File> bibsDirs = []
     ) {
         String osAlvo = alvo.toLowerCase()
         String opt = otimizacao ?: (config == 'Release' ? '-Os' : '-O0')
@@ -233,8 +330,8 @@ abstract class AuxiliarCppRecursosExternos {
             '-Wdeprecated'
         ]
 
-        if (config == 'Debug') { 
-            flamas << '-g' 
+        if (config == 'Debug') {
+            flamas << '-g'
             if (osAlvo == 'windows' && stdCpp == 'c++26') {
                 flamas << '-D__cpp_lib_constexpr_exceptions=0'
             }
@@ -245,19 +342,21 @@ abstract class AuxiliarCppRecursosExternos {
 
         if (eRemoto) {
             flamas << '-Isrc/main/headers'
-            if (eWindowsHost && osAlvo == 'windows') {
-                flamas << "-I${genDir.absolutePath.replace(File.separator, '/')}"
-            } else {
-                flamas.addAll(['-Ibuild/tmp/generated', '-Ibuild/tmp'])
+            if (genDir != null) {
+                if (eWindowsHost && osAlvo == 'windows') {
+                    flamas << "-I${genDir.absolutePath.replace(File.separator, '/')}"
+                } else {
+                    flamas.addAll(['-Ibuild/tmp/generated', '-Ibuild/tmp'])
+                }
             }
         } else {
-            flamas.addAll([
-                "-I${projDir.absolutePath.replace(File.separator, '/')}/src/main/headers",
-                "-I${genDir.absolutePath.replace(File.separator, '/')}"
-            ])
+            flamas << "-I${projDir.absolutePath.replace(File.separator, '/')}/src/main/headers"
+            if (genDir != null) {
+                flamas << "-I${genDir.absolutePath.replace(File.separator, '/')}"
+            }
         }
 
-        flamas.addAll(coletaIncludesBib(projDir, eRemoto))
+        flamas.addAll(coletaIncludesBib(projDir, eRemoto, bibsDirs))
         if (flamasExtras) { flamas.addAll(flamasExtras) }
         return flamas
     }

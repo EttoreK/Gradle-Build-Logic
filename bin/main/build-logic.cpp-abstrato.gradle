@@ -4,6 +4,19 @@ Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorD
     String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
     parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
 }
+// Configurações para compartilhamento de bibliotecas C++ (compatível com Isolated Projects)
+NamedDomainObjectProvider<DependencyScopeConfiguration> cppBibEscopo =
+    configurations.dependencyScope('cppBib')
+
+configurations.resolvable('cppBibClasspath') {
+    extendsFrom(cppBibEscopo.get())
+    attributes {
+        attribute(
+            org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE,
+            objects.named(org.gradle.api.attributes.Usage, AuxiliarCppRecursosExternos.USO_CPP_BIB)
+        )
+    }
+}
 // Configuração das ferramentas de compilação. Garante o uso do compilador correto
 toolChains {
     // Diz para o Gradle procurar especificamente pelo Gcc
