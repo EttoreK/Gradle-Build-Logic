@@ -18,7 +18,7 @@ layout.buildDirectory.set(layout.settingsDirectory.dir(
 plugins.apply(libs.plugins.cppApp.get().getPluginId()) // permite a criação de aplicações c++
 plugins.apply(libs.plugins.cppUnitTest.get().getPluginId()) // permite o teste de aplicações c++
 plugins.apply(libs.plugins.buildLogicCppAbstrato.get().getPluginId()) // configurações gerais do C++
-plugins.apply(libs.plugins.buildLogicCppElfActions.get().getPluginId()) // ações de build
+plugins.apply(libs.plugins.buildLogicCppElfwinActions.get().getPluginId()) // ações de build
 
 Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
 // Configurações da aplicação

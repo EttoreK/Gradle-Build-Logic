@@ -10,9 +10,9 @@ As instruções para a adição desse repositório no projeto estão em [gradle-
 
 Use `gradlew` para Windows e `./gradlew` para Unix
 
-### AOSP (Java)
+### DALVIK (Java)
 
-1. Limpa os builds anteriores dos AOSP:
+1. Limpa os builds anteriores dos DALVIK:
 
 ```shell
 ./gradlew cleanAndroid
@@ -48,7 +48,7 @@ Use `gradlew` para Windows e `./gradlew` para Unix
 ./gradlew testAndroid
 ```
 
-### ELF (C++)
+### ELFWIN (C++)
 
 01. Sincroniza os arquivos fonte para a VM Linux via SSH:
 

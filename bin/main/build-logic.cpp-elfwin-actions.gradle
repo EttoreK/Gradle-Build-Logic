@@ -209,7 +209,7 @@ Closure<List<String>> pegaFlamasLink = { String alvo, String arqtt, String confi
 }
 // Envia os arquivos para a máquina virtual Linux
 tasks.register('syncToLinux') {
-    group = 'ELF Actions'
+    group = 'Elfwin Actions'
     description = 'Sincroniza os arquivos fonte para a VM Linux via SSH'
     onlyIf { eWindowsProv.get() }
     // Regras de inputs
@@ -269,7 +269,7 @@ tasks.register('syncToLinux') {
 }
 // Envia os arquivos para a máquina virtual Windows
 tasks.register('syncToWindows') {
-    group = 'ELF Actions'
+    group = 'Elfwin Actions'
     description = 'Sincroniza os arquivos fonte para a VM Windows via SSH'
     onlyIf { eLinuxProv.get() }
     mustRunAfter tasks.named('criaAsseios') // roda a closure geradora antes de compilar
@@ -328,8 +328,8 @@ tasks.register('syncToWindows') {
     }
 }
 // Limpa o ambiente para melhores resultados
-tasks.register('cleanELF') {
-    group = 'ELF Actions'
+tasks.register('cleanElfwin') {
+    group = 'Elfwin Actions'
     description = 'Limpa os diretórios de build C++ localmente e nas VMs (via SSH)'
 
     doLast {
@@ -471,7 +471,7 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
     String appDir = "main/${config}/${alvo}/${arqtt}/lib".toLowerCase()
     Boolean ehLocal = true
 
-    tarefa.group = 'ELF Actions'
+    tarefa.group = 'Elfwin Actions'
     tarefa.description = "Compila nativamente via SSH em ${alvo}-${arqtt}"
     tarefa.mustRunAfter tasks.named('criaAsseios')
     tarefa.mustRunAfter tasks.named(osAlvo == 'windows' ? 'winIco' : 'linIco')
@@ -590,7 +590,7 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
     String buildNome = "build${alvo == 'Windows' ? 'Win' : 'Lin'}${arqtt == 'X86' ? '32' : '64'}"
     String tarefaBuildNome = "${buildNome}${config == 'Release' ? 'Release' : ''}"
 
-    tarefa.group = 'ELF Actions'
+    tarefa.group = 'Elfwin Actions'
     tarefa.description = "Executa o binário ${alvo}-${arqtt}"
     tarefa.mustRunAfter(tasks.named(tarefaBuildNome))
     tarefa.inputs.files(tasks.named(tarefaBuildNome))
@@ -670,7 +670,7 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
     String tarefaNativaNome = "installTest${alvo}${arqtt}"
     String buildNome = "build${alvo == 'Windows' ? 'Win' : 'Lin'}${arqtt == 'X86' ? '32' : '64'}"
 
-    tarefa.group = 'ELF Actions'
+    tarefa.group = 'Elfwin Actions'
     tarefa.description = "Executa os testes unitários em ${alvo}-${arqtt}"
     tarefa.inputs.files(tasks.named("${buildNome}${config == 'Release' ? 'Release' : ''}"))
     tarefa.inputs.dir(srcDirProv.map { it.dir('test') })
@@ -837,7 +837,7 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
 }
 // Tarefa Mestra que administra a Closure
 tasks.register('winIco') {
-    group = 'ELF Actions'
+    group = 'Elfwin Actions'
     description = 'Administra a conversão e compilação do ícone do Windows'
 
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }
@@ -861,7 +861,7 @@ tasks.register('winIco') {
 }
 // Tarefa para o ícone do Linux
 tasks.register('linIco') {
-    group = 'ELF Actions'
+    group = 'Elfwin Actions'
     description = 'Gera o ícone PNG do aplicativo para Linux'
 
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }

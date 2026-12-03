@@ -18,9 +18,9 @@ layout.buildDirectory.set(layout.settingsDirectory.dir(
     }
 ))
 // Declaração dos plugins
-plugins.apply(libs.plugins.aospApp.get().getPluginId())  // plugin oficial pra aplicações AOSP
+plugins.apply(libs.plugins.dalvikApp.get().getPluginId())  // plugin oficial pra aplicações Dalvik
 plugins.apply(libs.plugins.buildLogicJavaAbstrato.get().getPluginId())
-plugins.apply(libs.plugins.buildLogicJavaAospActions.get().getPluginId())
+plugins.apply(libs.plugins.buildLogicJavaDalvikActions.get().getPluginId())
 // Provedores de configuração
 Provider<Directory> asseiosDirProv = layout.settingsDirectory.dir(
     progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
