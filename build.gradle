@@ -3,20 +3,24 @@ plugins {
     alias libs.plugins.groovyGradle
 }
 
-final Properties propsProg = new Properties()
-rootDir.parentFile.listFiles().any { final File arq ->
-    if (arq.isFile() && arq.canRead()) {
-        arq.withInputStream { propsProg.load(it) }
-        if (propsProg.buildDirBuildLogic != null) { return true } 
-        else { propsProg.clear() }
-    }
+Closure<Properties> lerProps = { File arq ->
+    Properties props = new Properties()
+    java.nio.file.Files.newBufferedReader(
+        arq.toPath(), java.nio.charset.StandardCharsets.UTF_8
+    ).withCloseable { props.load(it) }
+    return props
 }
+
+final Properties propsRaiz = lerProps(
+    new File(rootDir.parentFile, org.gradle.api.Project.GRADLE_PROPERTIES)
+)
+final Properties propsProg = lerProps(new File(rootDir.parentFile, propsRaiz.progPropertiesNome))
 // Alteração da saída de build do build-logic
 if (propsProg.buildDirBuildLogic) { 
     layout.buildDirectory.set(new File(rootDir.parentFile, propsProg.buildDirBuildLogic)
 )}
 
-tasks.named('validatePlugins') {
+tasks.withType(org.gradle.plugin.devel.tasks.ValidatePlugins).configureEach {
     enableStricterValidation = true
 }
 

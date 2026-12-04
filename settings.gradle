@@ -1,11 +1,7 @@
-// Busca um arquivo que possua a propriedade buildlogicNome para definir como propsRaiz
+// Busca o arquivo gradle.properties para definir como propsRaiz
 final Properties propsRaiz = new Properties()
-settingsDir.parentFile.listFiles().any { final File arq ->
-    if (arq.isFile() && arq.canRead()) {
-        arq.withInputStream { propsRaiz.load(it) }
-        if (propsRaiz.libsDir != null) { return true } 
-        else { propsRaiz.clear() }
-    }
+new File(settingsDir.parentFile, org.gradle.api.Project.GRADLE_PROPERTIES).withInputStream { 
+    propsRaiz.load(it) 
 }
 // Resolução de dependências
 dependencyResolutionManagement {
@@ -18,8 +14,8 @@ dependencyResolutionManagement {
     // Acesso ao libs.versions.toml
     versionCatalogs {
         // Busca e define o libs.versions.toml como libs e usa como catálogo de versão
-        create(new File(propsRaiz.libsDir).name[0..3]) {
-            from(files(propsRaiz.libsDir))
+        create(defaultLibrariesExtensionName.get()) {
+            from(files(new File(settingsDir.parentFile, propsRaiz.libsDir)))
         }
     }
 }
