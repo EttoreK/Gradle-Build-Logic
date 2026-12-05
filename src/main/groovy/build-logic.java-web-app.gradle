@@ -1,11 +1,10 @@
 // Provedores de propriedades
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Define o diretório de build usando o nome dinâmico da pasta
 Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
 }
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
@@ -44,7 +43,7 @@ sourceSets {
             srcDirs += ['src/main/resources'] // mantém os recursos padrões
             // inclui o conteúdo da pasta asseios no Classpath
             srcDirs += [layout.settingsDirectory.dir(
-                progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
+                progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
             )]
             // inclui o ícone gerado
             srcDirs += tasks.named('webIco').map {
@@ -78,12 +77,11 @@ tasks.register('posBuildWeb') {
 
             List<String> linhasLimpas = []
             xmlOriginal.eachLine { String linha ->
-                if (linha.contains('kind="lib"')) {
-                    java.util.regex.Matcher matcher = (linha =~ /path="([^"]+)"/)
-                    if (matcher.find()) {
-                        if (new File(matcher.group(1)).exists()) { linhasLimpas << linha }
-                    } else { linhasLimpas << linha }
-                } else { linhasLimpas << linha }
+                String caminho = linha.contains('kind="lib"')
+                    ? linha.find(~/path="([^"]+)"/) { _, valor -> valor }
+                    : null
+                // Só mantém a linha se o arquivo realmente existir
+                if (!caminho || new File(caminho).exists()) { linhasLimpas << linha }
             }
             String xmlArq = linhasLimpas.join('\n')
 

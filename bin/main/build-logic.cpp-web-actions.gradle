@@ -1,22 +1,19 @@
 // Provedores de propriedades
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
+Provider<RegularFile> segredosPropsProv = AuxiliarGeralLeitorDePropriedades.localizarArquivo(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.SECRETO
+)
 // Provedores de diretórios e ambiente
 Provider<Directory> projDirProv = objects.directoryProperty().convention(layout.projectDirectory)
 Provider<Directory> srcDirProv = projDirProv.map { it.dir('src') }
-Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cppStd', 'c++26') }
+Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cpp.std', 'c++26') }
 Provider<String> cppEntregaOProv = progPropsProv.map {
-    it.get('cppEntregaWebO') ?: it.getOrDefault('cppEntregaO', '-O2')
+    it.get('cppEntregaWebO') ?: it.getOrDefault('cpp.entrega.o', '-O2')
 }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> deployDirProv = buildDirProv.dir('distributions')
@@ -31,9 +28,9 @@ Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
 Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('linux')
 }
-Provider<String> appNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
-Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
-Provider<String> webPortaProv = progPropsProv.map { it.getOrDefault('webPorta', '8080') }
+Provider<String> appNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
+Provider<String> webPortaProv = progPropsProv.map { it.getOrDefault('porta.web', '8080') }
 Provider<String> linDonoProv = localPropsProv.map { it.get('lin.dono') }
 Provider<String> linSedeProv = localPropsProv.map { it.get('lin.sede') }
 Provider<String> linWebDirProv = localPropsProv.map { Map<String, String> props ->
@@ -57,7 +54,6 @@ Closure<List<String>> comandoRemoto = { String os, List<String> entradaCmds, Str
 // Coleta as flags de compilação 
 Closure<List<String>> pegaFlamasCompWeb = { String alvo, String arqtt, String config, Boolean eRemot 
     ->
-    List<File> bibsDirs = cppBibsProv.get().collect { it.asFile }
     List<String> extras = ['-DASIO_STANDALONE']
     if (alvo.toLowerCase() == 'linux') { extras << '-I/usr/include/jsoncpp' }
     if (alvo.toLowerCase() == 'windows') {
@@ -100,24 +96,19 @@ tasks.register('criaAsseios') {
     group = 'C++ Web Setup'
     description = 'Converte os recursos de asseios e propriedades em headers para o servidor Web'
 
-    Provider<String> chaveConfProv = secretoPropsProv.map {
-        it.getOrDefault('APP_CHAVE_CONF', 'CHAVE_FALTANDO')
-    }
-    Provider<String> appVerNomeProv = progPropsProv.map {
-        it.getOrDefault('appVerNome', 'appVerNome não encontrado')
-    }
+    Provider<String> appVerNomeProv = progPropsProv.map { it.getOrDefault('app.versao.nome', '1') }
 
     inputs.dir asseiosDirProv
-    inputs.property('appChaveConf', chaveConfProv)
-    inputs.property('appVerNome', appVerNomeProv)
-    inputs.property('webPorta', webPortaProv)
+    inputs.file(segredosPropsProv).optional()
+    inputs.property('app.versao.nome', appVerNomeProv)
+    inputs.property('porta.web', webPortaProv)
     outputs.file(genDirProv.zip(astNomeProv) { Directory dir, String nome ->
         dir.file("${nome}.hpp")
     })
     outputs.file(genDirProv.map { it.file('propriedades.hpp') })
 
     doFirst {
-        AuxiliarCppRecursosExternos.geraFavicon(
+        AuxiliarCppRecursosExternos.criaFavicon(
             asseiosDirProv.get().asFile,
             genDirProv.get().asFile,
             eWindowsProv.get(),
@@ -131,10 +122,14 @@ tasks.register('criaAsseios') {
             genDirProv.get().asFile,
             astNomeProv.get()
         )
+        
+        String chaveConf = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+            segredosPropsProv.getOrNull()?.asFile
+        ).getOrDefault('APP_CHAVE_CONF', 'CHAVE_FALTANDO')
         AuxiliarCppRecursosExternos.geraPropriedadesHpp(
             genDirProv.get().asFile,
             [
-                APP_CHAVE_CONF: chaveConfProv.get(),
+                APP_CHAVE_CONF: chaveConf,
                 APP_VER_NOME  : appVerNomeProv.get(),
                 APP_WEB_PORTA : webPortaProv.get().toInteger()
             ]
@@ -151,6 +146,7 @@ tasks.register('syncToLinuxWeb') {
     inputs.files(tasks.named('criaAsseios'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
+    inputs.files cppBibsProv
     outputs.upToDateWhen { true }
 
     doFirst {
@@ -354,8 +350,9 @@ tasks.register('testWeb') {
         if (pastaTeste.exists()) {
             pastaTeste.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
                 if (arq.name.endsWith('.cpp')) {
-                    fontes << projDir.asFile.toPath().relativize(arq.toPath())
-                        .toString().replace(File.separator, '/')
+                    fontes << projDir.asFile.toPath().relativize(
+                        arq.toPath()
+                    ).toString().replace(File.separator, '/')
                 }
             }
         }
@@ -400,8 +397,9 @@ tasks.register('cleanWeb') {
         if (eWindowsProv.get() && linWebDirProv.isPresent()) {
             try {
                 println '>> INFO: [Linux Web] Limpando diretório remoto via SSH...'
-                comandoRemoto('linux', ["rm -rf '${linWebDirProv.get()}/build'"])
-                    .execute().waitForProcessOutput(System.out, System.err)
+                comandoRemoto(
+                    'linux', ["rm -rf '${linWebDirProv.get()}/build'"]
+                ).execute().waitForProcessOutput(System.out, System.err)
             } catch (Exception e) {
                 println '>> AVISO: Não foi possível limpar a VM Linux. Ela pode estar desligada.'
             }
@@ -417,12 +415,13 @@ tasks.register('submitWeb') {
     outputs.upToDateWhen { false }
 
     doLast {
-        String dono = secretoPropsProv.get().get('srv.dono')
-        String sede = secretoPropsProv.get().get('srv.sede')
-        String dir = secretoPropsProv.get().get('srv.cpp.dir') 
-            ?: secretoPropsProv.get().get('srv.dir')
-        String servico = secretoPropsProv.get().get('srv.cpp.servico') 
-            ?: secretoPropsProv.get().get('srv.servico')
+        Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+            segredosPropsProv.getOrNull()?.asFile
+        )
+        String dono = segredos.get('srv.dono')
+        String sede = segredos.get('srv.sede')
+        String dir = segredos.get('srv.cpp.dir') ?: segredos.get('srv.dir')
+        String servico = segredos.get('srv.cpp.servico') ?: segredos.get('srv.servico')
         String binNome = appNomeProv.get().toLowerCase()
 
         if (!dono || !sede || !dir) {
@@ -446,7 +445,7 @@ tasks.register('submitWeb') {
             "md5sum '${dir}/${binNome}' 2>/dev/null | awk '{print \$1}' || true"
         ].execute()
         procHash.waitForProcessOutput(saidaHash, erroHash)
-        String md5Remoto = saidaHash.toString().trim()
+        String md5Remoto = saidaHash.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
 
         if (md5Local == md5Remoto) {
             println '>> INFO: Binário C++ Web idêntico ao do servidor. Nada a enviar!'
@@ -469,7 +468,8 @@ tasks.register('submitWeb') {
             throw new GradleException("Falha ao transferir binário: ${binNome}")
         }
 
-        String cmdTroca = "chmod +x '${dir}/${binNome}.novo' && mv -f '${dir}/${binNome}.novo' '${dir}/${binNome}'"
+        String cmdTroca = "chmod +x '${dir}/${binNome}.novo' && " +
+            "mv -f '${dir}/${binNome}.novo' '${dir}/${binNome}'"
         if (servico) { cmdTroca += " && systemctl restart ${servico}" }
 
         Process procAtiva = [

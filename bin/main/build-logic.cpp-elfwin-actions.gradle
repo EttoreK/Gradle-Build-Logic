@@ -1,23 +1,20 @@
 // Declaração dos plugins
 // plugins {}
 // Atalhos para facilitar a leitura
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
+Provider<RegularFile> segredosPropsProv = AuxiliarGeralLeitorDePropriedades.localizarArquivo(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.SECRETO
+)
 // Definição de provedores para acesso à valores de configuração e diretórios
 Provider<Directory> projDirProv = objects.directoryProperty().convention(layout.projectDirectory)
 Provider<Directory> srcDirProv = projDirProv.map { it.dir('src') }
-Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cppStd', 'c++26') }
-Provider<String> cppEntregaOProv = progPropsProv.map { it.getOrDefault('cppEntregaO', '-Os') }
+Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cpp.std', 'c++26') }
+Provider<String> cppEntregaOProv = progPropsProv.map { it.getOrDefault('cpp.entrega.o', '-Os') }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
 Provider<Directory> genDirProv = buildDirProv.dir('tmp/generated')
@@ -30,8 +27,8 @@ Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
 Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('linux')
 }
-Provider<String> appNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
-Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
+Provider<String> appNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
 Provider<String> linDonoProv = localPropsProv.map { it.get('lin.dono') }
 Provider<String> linSedeProv = localPropsProv.map { it.get('lin.sede') }
 Provider<String> linDirProv = localPropsProv.map { it.get('lin.dir') }
@@ -276,6 +273,7 @@ tasks.register('syncToWindows') {
     inputs.files(tasks.named('criaAsseios'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
+    inputs.files cppBibsProv
     outputs.upToDateWhen { true } // executa só 1 vez
     
     doFirst {
@@ -369,16 +367,11 @@ tasks.register('criaAsseios') {
     group = 'C++ Setup'
     description = 'Converte os arquivos dos recursos em um Header C++'
 
-    Provider<String> chaveConfProv = secretoPropsProv.map { 
-        it.getOrDefault('APP_CHAVE_CONF', 'CHAVE_FALTANDO') 
-    }
-    Provider<String> appVerNomeProv = progPropsProv.map { 
-        it.getOrDefault('appVerNome', 'appVerNome não encontrado') 
-    }
+    Provider<String> appVerNomeProv = progPropsProv.map { it.getOrDefault('app.versao.nome', '1') }
 
     inputs.dir asseiosDirProv
-    inputs.property('appChaveConf', chaveConfProv)
-    inputs.property('appVerNome', appVerNomeProv)
+    inputs.file(segredosPropsProv).optional()
+    inputs.property('app.versao.nome', appVerNomeProv)
     outputs.file(genDirProv.zip(astNomeProv) { Directory dir, String nome ->
         dir.file("${nome}.hpp")
     })
@@ -386,7 +379,7 @@ tasks.register('criaAsseios') {
 
     doFirst {
         // Cria um PNG 64x64px do ícone na pasta temp antes de gerar o header
-        AuxiliarCppRecursosExternos.geraFavicon(
+        AuxiliarCppRecursosExternos.criaFavicon(
             asseiosDirProv.get().asFile,
             genDirProv.get().asFile,
             eWindowsProv.get(),
@@ -401,10 +394,13 @@ tasks.register('criaAsseios') {
             astNomeProv.get()
         )
 
+        String chaveConf = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+            segredosPropsProv.getOrNull()?.asFile
+        ).getOrDefault('APP_CHAVE_CONF', 'CHAVE_FALTANDO')
         AuxiliarCppRecursosExternos.geraPropriedadesHpp(
             genDirProv.get().asFile,
             [
-                APP_CHAVE_CONF: chaveConfProv.get(),
+                APP_CHAVE_CONF: chaveConf,
                 APP_VER_NOME  : appVerNomeProv.get()
             ]
         )
@@ -615,7 +611,8 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
                     // No Debug, executa em primeiro plano e exibe os erros no console do Gradle
                     cmds = [
                         'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&', 
-                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
+                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' + 
+                        'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
                         'export DISPLAY=:0', '&&', 
                         "cd '${appDirRemoto}'", '&&', 
                         "./${nomeExe}"
@@ -623,7 +620,8 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
                 } else {
                     cmds = [
                         'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&',
-                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
+                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' + 
+                        'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
                         'export DISPLAY=:0', '&&',
                         "cd '${appDirRemoto}'", '&&',
                         "nohup ./${nomeExe} >/dev/null 2>&1 </dev/null &"
@@ -800,7 +798,7 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
     Process prcessoMesclar = pbMagick.start()
     prcessoMesclar.waitForProcessOutput(System.out, erroM)
     if (prcessoMesclar.exitValue() != 0) { 
-        throw new GradleException("Falha ao mesclar o ícone do Windows: ${erroM.toString().trim()}") 
+        throw new GradleException("Falha ao mesclar o ícone do Windows: ${erroM.toString().trim()}")
     }
     // processo RC normal do Windows
     rcArq.text = "id ICON \"${icoArq.absolutePath.replace(File.separator, '/')}\""
@@ -818,11 +816,9 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
         StringBuilder erro = new StringBuilder()
         Process processo = pb.start()
         processo.waitForProcessOutput(System.out, erro)
-        if (processo.exitValue() != 0) {
-            throw new GradleException(
-                "Falha no windres para ${objArq.name}:\n${erro.toString().trim()}"
-            )
-        }
+        if (processo.exitValue() != 0) { throw new GradleException(
+            "Falha no windres para ${objArq.name}:\n${erro.toString().trim()}"
+        )}
     }
     // Injeção isolada para 32 e 64 bits
     if (eWindowsProv.get()) {
@@ -904,9 +900,9 @@ tasks.register('linIco') {
         StringBuilder erroM = new StringBuilder()
         Process processo = pbLinMagick.start()
         processo.waitForProcessOutput(System.out, erroM)
-        if (processo.exitValue() != 0) {
-            throw new GradleException("Falha ao gerar o ícone do Linux: ${erroM.toString().trim()}")
-        }
+        if (processo.exitValue() != 0) { throw new GradleException(
+            "Falha ao gerar o ícone do Linux: ${erroM.toString().trim()}"
+        )}
     }
 }
 

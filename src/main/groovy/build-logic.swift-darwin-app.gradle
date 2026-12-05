@@ -7,16 +7,14 @@ plugins.apply(libs.plugins.buildLogicSwiftDarwinActions.get().getPluginId()) // 
 Object ver = libs.versions
 Object xcConfig = extensions.getByType(AuxiliarSwiftConfiguradorXcode)
 // Definição de provedores para acesso à valores de configuração e diretórios
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Definição de provedores para acesso à valores de configuração e diretórios
-Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
+Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
 Provider<Directory> xcassetsDirProv = xcConfig.rootDir.zip(xcConfig.buildXDir) { 
     Directory raiz, String buildX -> raiz.dir("${buildX}/generated/Assets.xcassets") 
 }
@@ -29,7 +27,7 @@ Provider<Directory> xcProjDirProv = xcConfig.projDir.zip(xcConfig.xcodeProj) {
 Provider<String> metodoProv = progPropsProv.map { 
     it.getOrDefault('apple.metodo', 'app-store-connect') 
 }
-Provider<String> appVerNumProv = progPropsProv.map { it.getOrDefault('appVerNum', '1') }
+Provider<String> appVerNumProv = progPropsProv.map { it.getOrDefault('app.versao.numero', '1') }
 // Busca a versão swift instalada na VM
 Closure<String> pegaVersaoSwift = {
     try {
@@ -37,22 +35,23 @@ Closure<String> pegaVersaoSwift = {
         ByteArrayOutputStream erroStd = new ByteArrayOutputStream()
         Process processo = xcConfig.comandoRemoto(['swift', '--version']).execute()
         processo.waitForProcessOutput(saidaStd, erroStd)
-        String saida = saidaStd.toString('UTF-8').trim()
-        String erro = erroStd.toString('UTF-8').trim()
-        java.util.regex.Matcher versao = (saida =~ /Swift version (\d+(?:\.\d+)*)/)
+        String saida = saidaStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
+        String erro = erroStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
 
         if (!erro.isEmpty() && !erro.contains('swift-driver version:')) { 
             println ">> ERRO: falha ao extrair versão Swift: ${erro}" 
         }
-        if (versao.find()) { return versao.group(1) }
+
+        String versao = saida.find(~/Swift version (\d+(?:\.\d+)*)/) { _, valor -> valor }
+        if (versao) { return versao }
     } catch (Exception e) { println ">> AVISO: versão Swift ausente. Usando padrão. ${e.message}" }
     return ver.swift.get() 
 }
 // Gera um UUID aleatório de 24 caracteres, diferente em cada geração, para builds limpas
-Closure<String> criaUuid = { String... dir ->
-    java.util.UUID.nameUUIDFromBytes(dir.join(':').getBytes('UTF-8'))
-        .toString().replace('-', '').substring(0, 24).toUpperCase() 
-    // java.util.UUID.randomUUID().toString().replace('-', '').substring(0, 24).toUpperCase() 
+Closure<String> criaUuid = { String... dir -> 
+    UUID.nameUUIDFromBytes( dir.join(org.gradle.api.Project.PATH_SEPARATOR).getBytes(
+        java.nio.charset.StandardCharsets.UTF_8
+    )).toString().replace('-', '').substring(0, 24).toUpperCase(Locale.ROOT)
 }
 // Pega um UUID existente do mapa uuids ou cria um novo se não existir
 Closure<String> pegaUuid = { Map uuidsMap, String... dir -> return dir[0..-2].inject(uuidsMap) { 
@@ -718,7 +717,7 @@ Closure<Void> escreveArquivosFinais = { Map uuidsMap, Map ePBXMap, Map provsMap,
                 <key>stripSwiftSymbols</key>
                 <true/>
                 <key>teamID</key>
-                <string>${xcConfig.idTime.get()}</string>
+                <string>${xcConfig.lerIdTime()}</string>
                 <key>provisioningProfiles</key>
                 <dict>
                     <key>${xcConfig.xcIdPacoteApp.get()}</key>
@@ -748,6 +747,7 @@ tasks.register('xproj') {
     inputs.dir(srcTestSwiftDirProv).optional()
     inputs.dir(resourcesDirProv).optional()
     inputs.dir(asseiosDirProv).optional()
+    inputs.file(xcConfig.arquivoSecreto).optional()
     outputs.dir xcProjDirProv
 
     doFirst {
@@ -863,9 +863,10 @@ tasks.register('xIcone') {
         StringBuilder erroM = new StringBuilder()
         Process prcessoMesclar = pbMagick.start()
         prcessoMesclar.waitForProcessOutput(System.out, erroM)
-        if (prcessoMesclar.exitValue() != 0) { 
-            throw new GradleException("Falha no ImageMagick (Apple): ${erroM.toString().trim()}") 
-        }
+        if (prcessoMesclar.exitValue() != 0) { throw new GradleException(
+            "Falha no ImageMagick (Apple): " + 
+            "${erroM.toString(java.nio.charset.StandardCharsets.UTF_8).trim()}"
+        )}
         // Escreve o manifesto JSON que diz ao compilador do Xcode o que é essa imagem
         new File(iconeDir, 'Contents.json').text = """
         {

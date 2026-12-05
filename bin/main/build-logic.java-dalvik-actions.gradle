@@ -1,14 +1,12 @@
 // Declaração dos plugins
 // plugins {}
 // Atalhos para facilitar a leitura
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Limpa todo o diretório de build
 tasks.register('cleanAndroid') {
     group = 'Android Actions'
@@ -57,19 +55,11 @@ tasks.register('posBuildAndroid') {
             // Lê o arquivo linha por linha e remove referências a arquivos que foram deletados
             List<String> linhasLimpas = []
             xmlOriginal.eachLine { String linha ->
-                if (linha.contains('kind=\"lib\"')) {
-                    java.util.regex.Matcher matcher = (linha =~ /path="([^"]+)"/)
-                    if (matcher.find()) {
-                        // Só mantém a linha se o arquivo realmente existir
-                        if (new File(matcher.group(1)).exists()) {
-                            linhasLimpas << linha
-                        }
-                    } else {
-                        linhasLimpas << linha
-                    }
-                } else {
-                    linhasLimpas << linha
-                }
+                String caminho = linha.contains('kind="lib"')
+                    ? linha.find(~/path="([^"]+)"/) { _, valor -> valor }
+                    : null
+                // Só mantém a linha se o arquivo realmente existir
+                if (!caminho || new File(caminho).exists()) { linhasLimpas << linha }
             }
             String xmlArq = linhasLimpas.join('\n')
             // Injeção de pasta de código
@@ -162,8 +152,8 @@ tasks.register('runSimulatorAndroid', Exec){
     mustRunAfter tasks.named('installDebug')
     outputs.upToDateWhen { false }
 
-    Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
-    Provider<String> appIdProv = progPropsProv.map { it.getOrDefault('appIdPacote', 'com.modelo') }
+    Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+    Provider<String> appIdProv = progPropsProv.map { it.getOrDefault('app.pacote', 'com.modelo') }
 
     executable = 'adb'
     argumentProviders.add(new CommandLineArgumentProvider() {
@@ -193,7 +183,7 @@ tasks.register('runAndroid') {
             String texto = saida.trim()
             // Se a saída estiver vazia o comando falhou silenciosamente ou não há AVDs
             if (texto.isEmpty()) {
-                println 'AVISO: Nenhum AVD encontrado ou erro no comando. Usando padrão.'
+                println '>> AVISO: Nenhum AVD encontrado ou erro no comando. Usando padrão.'
                 return null // retornar null dispara o .orElse() abaixo
             }
             // Pega a primeira linha, primeiro simulador encontrado
@@ -245,8 +235,9 @@ tasks.register('runAndroid') {
                     'adb', 'shell', 'getprop', 'sys.boot_completed'
                 ].execute().waitForProcessOutput(saidaStd, System.err) // pega saída e espera acabar
 
-                if (saidaStd.toString().trim() == '1') { eBootCompleto = true } 
-                else { sleep(1000) } // espera 1 segundo
+                if (saidaStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim() == '1') { 
+                    eBootCompleto = true 
+                } else { sleep(1000) } // espera 1 segundo
             } catch (Exception e) { sleep(1000) }
             tentativas++
         }

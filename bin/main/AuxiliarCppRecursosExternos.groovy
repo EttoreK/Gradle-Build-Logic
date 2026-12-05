@@ -28,7 +28,8 @@ abstract class AuxiliarCppRecursosExternos {
             }
             return [
                 'ssh', "${dono}@${sede}",
-                "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & cd /d \"${dirRemoto}\" && ${entradaCmds.join(' ')}"
+                "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & " +
+                "cd /d \"${dirRemoto}\" && ${entradaCmds.join(' ')}"
             ]
         } else {
             String dirLocal = projDir.absolutePath
@@ -69,7 +70,7 @@ abstract class AuxiliarCppRecursosExternos {
         }
     }
     // Gera ícone PNG 64x64 a partir dos SVGs de asseios (nome livre, fallback 'favicon')
-    static void geraFavicon(File asseiosDir, File genDir, boolean eWindows, String winDisc,
+    static void criaFavicon(File asseiosDir, File genDir, boolean eWindows, String winDisc,
         String nomeIcone = 'favicon'
     ) {
         File fundoSVG = new File(asseiosDir, 'icones/appBackground.svg')
@@ -132,7 +133,11 @@ abstract class AuxiliarCppRecursosExternos {
                 hpp.append("    const unsigned char ${nomeVar}[] = {")
                 hpp.append(bytes.collect { String.format('0x%02x', it) }.join(', '))
                 hpp.append('};\n')
-                arqvs.add("\t\t{\"${chaveMapa}\", std::vector<uint8_t>(${nomeVar}, ${nomeVar} + sizeof(${nomeVar}))}")
+                arqvs.add(
+                    "\t\t{\"${chaveMapa}\", " +
+                    "std::vector<uint8_t>(${nomeVar}, " + 
+                    "${nomeVar} + sizeof(${nomeVar}))}"
+                )
             }
         }
 
@@ -142,8 +147,9 @@ abstract class AuxiliarCppRecursosExternos {
                 : ''
             if (ext in ignorar) { return }
 
-            String dir = asseiosDir.toPath().relativize(arq.toPath())
-                .toString().replace(File.separator, '/')
+            String dir = asseiosDir.toPath().relativize(
+                arq.toPath()
+            ).toString().replace(File.separator, '/')
             adicionaBytes(dir, arq.readBytes())
         }
 
@@ -324,11 +330,7 @@ abstract class AuxiliarCppRecursosExternos {
     ) {
         String osAlvo = alvo.toLowerCase()
         String opt = otimizacao ?: (config == 'Release' ? '-Os' : '-O0')
-        List<String> flamas = [
-            "-std=${stdCpp}",
-            opt,
-            '-Wdeprecated'
-        ]
+        List<String> flamas = ["-std=${stdCpp}", opt, '-Wdeprecated']
 
         if (config == 'Debug') {
             flamas << '-g'
@@ -368,9 +370,7 @@ abstract class AuxiliarCppRecursosExternos {
         String osAlvo = alvo.toLowerCase()
         List<String> flamas = []
 
-        if (config == 'Release' && osAlvo in ['windows', 'linux']) {
-            flamas << '-s'
-        }
+        if (config == 'Release' && osAlvo in ['windows', 'linux']) { flamas << '-s' }
 
         if (osAlvo == 'windows') {
             if (flamasEstaticas) {

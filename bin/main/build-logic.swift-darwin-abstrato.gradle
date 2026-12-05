@@ -3,26 +3,23 @@
 // Atalhos para libs.versions.toml para facilitar a leitura
 Object xcConfig = extensions.create('xcConfig', AuxiliarSwiftConfiguradorXcode)
 // Definição de provedores para acesso à valores de configuração e diretórios
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
+Provider<RegularFile> segredosPropsProv = AuxiliarGeralLeitorDePropriedades.localizarArquivo(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.SECRETO
+)
 Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
 }
 Provider<String> nomeModProv = objects.property(String).convention(name)
 xcConfig.projDir.convention(layout.projectDirectory)
 xcConfig.rootDir.convention(layout.settingsDirectory)
 xcConfig.srcDir.convention(xcConfig.projDir.map { it.dir(AuxiliarSwiftConfiguradorXcode.MAIN_DIR) })
-xcConfig.nomeApp.convention(progPropsProv.map { it.getOrDefault('projNome', 'Modelo') })
+xcConfig.nomeApp.convention(progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') })
 xcConfig.buildXDir.convention(saidaBaseProv.zip(nomeModProv) { String base, String mod ->
     String sub = mod.replaceFirst('^app-', '').replace('-', '/')
     "${base}/swift/${sub}"
@@ -41,16 +38,18 @@ xcConfig.eMac.convention(providers.systemProperty('os.name').map {
 })
 xcConfig.xcIdPacoteApp.convention(progPropsProv.zip(xcConfig.nomeApp){ 
     Map<String, String> props, String app -> 
-    "${props.getOrDefault('appIdPacote', 'com.modelo')}.${app.toLowerCase()}" 
+    "${props.getOrDefault('app.pacote', 'com.modelo')}.${app.toLowerCase()}" 
 })
-xcConfig.idTime.convention(secretoPropsProv.map { it.getOrDefault('apple.idTime', 'TAPABURACO') })
+xcConfig.arquivoSecreto.convention(segredosPropsProv)
 xcConfig.xcodeProj.convention(xcConfig.nomeApp.map { "${it}.xcodeproj" })
 xcConfig.testeUnitNome.convention(progPropsProv.map { 
-    it.getOrDefault('swiftTestDirUnit', 'UnitTests') 
+    it.getOrDefault('swift.test.dir.unidade', 'UnitTests') 
 })
-xcConfig.testeUiNome.convention(progPropsProv.map { it.getOrDefault('swiftTestDirUI', 'UITests') })
+xcConfig.testeUiNome.convention(progPropsProv.map { 
+    it.getOrDefault('swift.test.dir.ui', 'UITests') 
+})
 xcConfig.testeIntgNome.convention(progPropsProv.map { 
-    it.getOrDefault('swiftTestDirIntg', 'IntgTests') 
+    it.getOrDefault('swift.test.dir.integracao', 'IntgTests') 
 })
 // Bibliotecas para serem usadas no código
 // dependencies {}

@@ -1,13 +1,12 @@
 // Declaração dos plugins
 // plugins {}
 // Provedores de propriedades
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Diretório de build isolado por biblioteca (build/cpp/bib/<modulo>)
 Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
 }
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
@@ -44,7 +43,6 @@ library {
         privateHeaders.from(bibBase)
         bibBase.eachDirRecurse { File subPasta -> privateHeaders.from(subPasta) }
     }
-
     // Enxerga headers de bibliotecas transitivas no plugin nativo
     privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
         locs.collectMany { FileSystemLocation loc ->

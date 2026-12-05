@@ -1,8 +1,6 @@
 import org.gradle.api.provider.Property
-import org.gradle.api.provider.Provider
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.Directory
-import org.gradle.api.tasks.Internal
+import org.gradle.api.file.RegularFileProperty
 
 abstract class AuxiliarSwiftConfiguradorXcode {
     static final String PROXY_TYPE = '1' // tipo de relação 1 - Native Target / 2 - Arquivo
@@ -19,7 +17,6 @@ abstract class AuxiliarSwiftConfiguradorXcode {
     abstract DirectoryProperty getSrcDir()
     abstract Property<Boolean> geteMac()
     abstract Property<String> getBuildXDir()
-    abstract Property<String> getIdTime()
     abstract Property<String> getMacDir()
     abstract Property<String> getMacDono()
     abstract Property<String> getMacSede()
@@ -31,6 +28,7 @@ abstract class AuxiliarSwiftConfiguradorXcode {
     abstract Property<String> getVmDir()
     abstract Property<String> getXcIdPacoteApp()
     abstract Property<String> getXcodeProj() 
+    abstract RegularFileProperty getArquivoSecreto()
 
     List<String> comandoRemoto(List<String> cmds) {
         final Map<String, String> vmCmds = [
@@ -60,5 +58,11 @@ abstract class AuxiliarSwiftConfiguradorXcode {
             List<String> cmdRemotos = cmds.collect { vmCmds.getOrDefault(it, it) }
             return ['ssh', "${dono}@${sede}", "\"cd '${dirApp}' && ${cmdRemotos.join(' ')}\""]
         }
+    }
+
+    String lerIdTime() {
+        return AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+            arquivoSecreto.getOrNull()?.asFile
+        ).getOrDefault('apple.idTime', 'TAPABURACO')
     }
 }

@@ -1,42 +1,39 @@
 // Declaração de plugins
 // plugins {}
 // Atalhos para facilitar a leitura
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
+Provider<RegularFile> segredosPropsProv = AuxiliarGeralLeitorDePropriedades.localizarArquivo(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.SECRETO
+)
 // Provedores para acesso lazy às variáveis
 Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('windows')
 }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> deployDirProv = buildDirProv.dir('distributions')
-Provider<String> nomeAppProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
-Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
-Provider<String> verNumProv = progPropsProv.map { it.getOrDefault('appVerNum', '1') }
+Provider<String> nomeAppProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+Provider<String> astNomeProv = progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
+Provider<String> verNumProv = progPropsProv.map { it.getOrDefault('app.versao.numero', '1') }
 Provider<Boolean> jarMagroProv = providers.gradleProperty('buildMagroWeb').map { 
     it.toBoolean() 
 }.orElse(gradle.startParameter.taskNames.any { it == 'submitWeb' || it.endsWith(':submitWeb') })
 Provider<String> mainClassProv = progPropsProv.map { Map<String, String> props ->
-    String classe = props.get('webMainClass')?.trim()
+    String classe = props.get('java.web.man.class')?.trim()
     if (classe) { return classe }
-    String nomeApp = props.get('projNome')?.trim()
-    String pacote = props.get('appIdPacote')?.trim()
+    String nomeApp = props.get('proj.nome')?.trim()
+    String pacote = props.get('app.pacote')?.trim()
     return (nomeApp && pacote) ? "${pacote}.web.${nomeApp}Application" : null
 }.orElse(tasks.named('resolveMainClassName').flatMap {
     it.outputFile.map { RegularFile arq -> arq.asFile.text.trim() }
 })
 
 Provider<List<String>> jarsIgnoradosProv = progPropsProv.map { Map<String, String> props ->
-    props.getOrDefault('webJarsIgnorados', '').split(',').collect { it.trim() }.findAll { 
+    props.getOrDefault('java.ignorar.jar', '').split(',').collect { it.trim() }.findAll { 
         !it.isEmpty() 
     }
 }
@@ -192,7 +189,7 @@ tasks.register('runWeb') { // http://localhost:8080
     }
 
     doLast {
-        println ('>> INFO: Aplicação web disponível em http://localhost:8080')
+        println '>> INFO: Aplicação web disponível em http://localhost:8080'
     }
 }
 // Realiza todos os testes
@@ -298,10 +295,13 @@ tasks.register('submitWeb') {
     inputs.files(tasks.named('orderLibs'))
 
     doLast {
-        String dono = secretoPropsProv.get().get('srv.dono')
-        String sede = secretoPropsProv.get().get('srv.sede')
-        String dir = secretoPropsProv.get().get('srv.dir')
-        String servico = secretoPropsProv.get().get('srv.servico')
+        Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+            segredosPropsProv.getOrNull()?.asFile
+        )
+        String dono = segredos.get('srv.dono')
+        String sede = segredos.get('srv.sede')
+        String dir = segredos.get('srv.dir')
+        String servico = segredos.get('srv.servico')
         String appJar = "${nomeAppProv.get().toString().toLowerCase()}.jar"
 
         if (!dono || !sede || !dir) {
@@ -326,11 +326,11 @@ tasks.register('submitWeb') {
         if (processoHash.exitValue() != 0) {
             throw new GradleException('' +
                 'Falha de conexão com o servidor ao ler os Hashes! \n' +
-                "Detalhes: ${erroStd.toString().trim()}"
+                "Detalhes: ${erroStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()}"
             )
         }
 
-        saidaStd.toString().eachLine { String linha ->
+        saidaStd.toString(java.nio.charset.StandardCharsets.UTF_8).eachLine { String linha ->
             linha = linha.trim()
             if (linha && linha.contains('  ')) {
                 List<String> partes = linha.split('  ')
@@ -341,7 +341,7 @@ tasks.register('submitWeb') {
             }
         }
 
-        String erroHash = erroStd.toString().trim()
+        String erroHash = erroStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
         if (erroHash && !erroHash.contains('Warning')) {
             println ">> ERRO: Aviso SSH (Hash): ${erroHash}"
         }

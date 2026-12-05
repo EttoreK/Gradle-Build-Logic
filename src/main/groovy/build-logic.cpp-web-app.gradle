@@ -1,10 +1,10 @@
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+// Atalhos para facilitar a leitura
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Define o diretório de build antes de aplicar as ações
 Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
 }
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
@@ -20,7 +20,7 @@ plugins.apply(libs.plugins.cppUnitTest.get().getPluginId()) // permite o teste d
 plugins.apply(libs.plugins.buildLogicCppAbstrato.get().getPluginId()) // configurações gerais do C++
 plugins.apply(libs.plugins.buildLogicCppWebActions.get().getPluginId()) // ações de build
 
-Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
+Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
 // Configurações da aplicação nativa (servidor 64-bit)
 application {
     baseName.set(projNomeProv.map { "${it}Web" })

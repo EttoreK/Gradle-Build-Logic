@@ -2,13 +2,12 @@
 // plugins {}
 // Atalhos para libs.versions.toml para facilitar a leitura
 Object ver = libs.versions
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Define o diretório de build usando o nome dinâmico da pasta
 Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('buildDirSaida', 'build').replaceFirst('/+$', '')
+    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
 }
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
@@ -23,14 +22,14 @@ plugins.apply(libs.plugins.buildLogicJavaAbstrato.get().getPluginId())
 plugins.apply(libs.plugins.buildLogicJavaDalvikActions.get().getPluginId())
 // Provedores de configuração
 Provider<Directory> asseiosDirProv = layout.settingsDirectory.dir(
-    progPropsProv.map { it.getOrDefault('asseiosDir', 'asseios') }
+    progPropsProv.map { it.getOrDefault('asseios.dir', 'asseios') }
 )
-Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('projNome', 'Modelo') }
-Provider<String> idPacoteProv = progPropsProv.map { it.getOrDefault('appIdPacote', 'com.modelo') }
-Provider<String> mainPacoteProv = progPropsProv.map { it.getOrDefault('javaMainPacote', '.app') }
-Provider<String> testPacoteProv = progPropsProv.map { it.getOrDefault('javaTestPacote', '.test') }
-Provider<String> verNomeProv = progPropsProv.map { it.getOrDefault('appVerNome', '0.0.1') }
-Provider<String> verNumProv = progPropsProv.map { it.getOrDefault('appVerNum', '1') }
+Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+Provider<String> idPacoteProv = progPropsProv.map { it.getOrDefault('app.pacote', 'com.modelo') }
+Provider<String> mainPacoteProv = progPropsProv.map { it.getOrDefault('java.main.pacote', '.app') }
+Provider<String> testPacoteProv = progPropsProv.map { it.getOrDefault('java.test.pacote', '.test') }
+Provider<String> verNomeProv = progPropsProv.map { it.getOrDefault('app.versao.nome', '0.0.1') }
+Provider<String> verNumProv = progPropsProv.map { it.getOrDefault('app.versao.numero', '1') }
 // Definição das características do aplicativo Android
 android {
     // ids para pacotes do app e testes

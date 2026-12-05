@@ -1,9 +1,9 @@
 // Declaração dos plugins
 // plugins {}
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+// Atalhos para facilitar a leitura
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
 // Configurações para compartilhamento de bibliotecas C++ (compatível com Isolated Projects)
 NamedDomainObjectProvider<DependencyScopeConfiguration> cppBibEscopo =
     configurations.dependencyScope('cppBib')

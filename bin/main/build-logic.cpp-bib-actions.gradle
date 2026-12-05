@@ -1,12 +1,10 @@
-// Provedores de propriedades
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) {
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+// Atalhos para facilitar a leitura
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Provedores de diretórios e ambiente
 Provider<Directory> projDirProv = objects.directoryProperty().convention(layout.projectDirectory)
 Provider<Directory> srcDirProv = projDirProv.map { it.dir('src') }
@@ -14,7 +12,7 @@ Provider<Directory> mainDirProv = srcDirProv.map { it.dir('main') }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
 Provider<String> nomeModProv = objects.property(String).convention(name)
-Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cppStd', 'c++26') }
+Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cpp.std', 'c++26') }
 Provider<String> winDiscProv = localPropsProv.map { it.getOrDefault('unidade.win', 'C') }
 Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('windows')
@@ -22,8 +20,9 @@ Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
 Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map {
     it.toLowerCase().contains('linux')
 }
-Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath')
-    .flatMap { Configuration cfg -> cfg.elements }
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
+    Configuration cfg -> cfg.elements 
+}
 // Publica src/main como artefato consumível pelos apps e por outras bibliotecas C++
 configurations.consumable('cppBibElementos') {
     extendsFrom(configurations.named('cppBib').get())
@@ -68,7 +67,8 @@ tasks.register('cleanBib') {
     group = 'Bib Actions'
     description = 'Limpa o diretório de build da biblioteca C++'
     outputs.upToDateWhen { false }
-    dependsOn tasks.named('clean')
+    mustRunAfter tasks.named('clean')
+    inputs.files(tasks.named('clean'))
 }
 // Compila e executa os testes unitários isolados da biblioteca (GTest)
 tasks.register('testBib') {
@@ -102,8 +102,9 @@ tasks.register('testBib') {
         )
         pastaTeste.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
             if (arq.name.endsWith('.cpp')) {
-                fontes << projDir.asFile.toPath().relativize(arq.toPath())
-                    .toString().replace(File.separator, '/')
+                fontes << projDir.asFile.toPath().relativize(
+                    arq.toPath()
+                ).toString().replace(File.separator, '/')
             }
         }
 

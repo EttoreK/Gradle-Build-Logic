@@ -4,18 +4,12 @@ plugins.apply(libs.plugins.buildLogicSwiftAbstrato.get().getPluginId())
 // application {} // Define configurações do swift-application (incompativel com gradle 9 [11/2025])
 // Atalhos para facilitar a leitura
 Object xcConfig = extensions.getByType(AuxiliarSwiftConfiguradorXcode)
-Provider<Map<String, String>> localPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('localPropertiesNome').getOrElse('local.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> progPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('progPropertiesNome').getOrElse('programa.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
-Provider<Map<String, String>> secretoPropsProv = providers.of(AuxiliarGeralLeitorDePropriedades) { 
-    String nomeArq = providers.gradleProperty('scrtPropertiesNome').getOrElse('secreto.properties')
-    parameters.propertiesFile.set(layout.settingsDirectory.file(nomeArq))
-}
+Provider<Map<String, String>> localPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.LOCAL
+)
+Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
+    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
+)
 // Definição de provedores para acesso à valores de configuração e diretórios
 Provider<String> vmXcodeDirProv = xcConfig.vmDir.zip(xcConfig.buildXDir) { 
     String dir, String bDir -> new File(dir.toString(), bDir).path.replace(File.separator, '/')
@@ -23,10 +17,6 @@ Provider<String> vmXcodeDirProv = xcConfig.vmDir.zip(xcConfig.buildXDir) {
 Provider<Directory> xcDirProv = xcConfig.rootDir.zip(xcConfig.buildXDir) { 
     Directory raiz, String buildX -> raiz.dir(buildX) 
 }
-Provider<String> appleIdProv = secretoPropsProv.map { it.get('apple.appleId') }
-Provider<String> appleSenhaProv = secretoPropsProv.map { it.get('apple.senha') }
-Provider<String> certificadoProv = secretoPropsProv.map { it.get('apple.certificado') }
-Provider<String> nomePerfilProv = secretoPropsProv.map { it.get('apple.nomePerfil') }
 Provider<String> simuladorUsualProv = localPropsProv.map { it.getOrDefault('simulador.ios', '') }
 Provider<Directory> dirVazioProv = objects.directoryProperty()
 // Busca um simulador de iOS disponível e armazena em cache
@@ -39,8 +29,8 @@ Closure<String> pegaSimulador = {
         ByteArrayOutputStream erroStd = new ByteArrayOutputStream() // captura o erro
         Process processo = xcConfig.comandoRemoto(['xcrun', 'simctl list -j devices']).execute()
         processo.waitForProcessOutput(saidaStd, erroStd) // pega a saída e espera o comando terminar
-        String erro = erroStd.toString().trim()
-        saida = saidaStd.toString().trim()
+        String erro = erroStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
+        saida = saidaStd.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
 
         if (!erro.isEmpty()) { println ">> ERRO: falha ao listar simuladores. ${erro}" }
     } catch (Exception e) { 
@@ -101,7 +91,7 @@ tasks.register('syncToMac') { // caso necessário use "--rerun" para forçar a r
 
     Provider<Directory> asseiosDirProv = xcConfig.rootDir.zip(progPropsProv) { 
         Directory raiz, Map<String, String> esp -> 
-        raiz.dir(esp.getOrDefault('asseiosDir', 'asseios')) 
+        raiz.dir(esp.getOrDefault('asseios.dir', 'asseios')) 
     }
     Provider<Directory> geradoDirProv = xcConfig.rootDir.zip(xcConfig.buildXDir) { 
         Directory raiz, String buildX -> raiz.dir("${buildX}/generated") 
@@ -389,6 +379,7 @@ Closure<Void> xarchive = { Task tarefa, String platforma, String sdk ->
     tarefa.inputs.files(tasks.named('xproj'))
     tarefa.inputs.dir xcConfig.projDir.zip(xcConfig.xcodeProj) { Directory d, String p -> d.dir(p) }
     tarefa.inputs.files(tasks.named('syncToMac'))
+    tarefa.inputs.file(xcConfig.arquivoSecreto).optional()
 
     Provider<Directory> archiveDirProv = xcDirProv.zip(xcConfig.nomeApp) { Directory xDir, 
         String app -> xDir.dir("derived-data/${platforma}/${app}-${platforma}.xcarchive")
@@ -403,14 +394,16 @@ Closure<Void> xarchive = { Task tarefa, String platforma, String sdk ->
     // O Archive usa uma configuração específica de Release
     tarefa.executable = pegaExecutavelBase()
     tarefa.argumentProviders.add(new CommandLineArgumentProvider() {
-        @Input Provider<String> getIdTimeProv() { xcConfig.idTime }
         @Input Provider<String> getCategoriaProv() { categoriaProv }
-        @Input Provider<String> getNomePerfilProv() { nomePerfilProv }
+        @Internal Provider<RegularFile> getSegredosPropsProv() { xcConfig.arquivoSecreto }
 
         @Override Iterable<String> asArguments() {
-            String idTime = getIdTimeProv().get()
+            Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+                getSegredosPropsProv().getOrNull()?.asFile
+            )
+            String idTime = segredos.getOrDefault('apple.idTime', 'TAPABURACO')
+            String perfil = segredos.get('apple.nomePerfil')
             String categoria = getCategoriaProv().get()
-            String perfil = getNomePerfilProv().get()
             
             List<String> comandos = [
                 'xcrun', 'xcodebuild', 'archive',
@@ -485,15 +478,20 @@ Closure<Void> xsubmit = { Task tarefa, String platforma ->
 
     tarefa.executable = pegaExecutavelBase()
     tarefa.argumentProviders.add(new CommandLineArgumentProvider() {
+        @Internal Provider<RegularFile> getSegredosPropsProv() { xcConfig.arquivoSecreto }
+
         @Override Iterable<String> asArguments() {
+            Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
+                getSegredosPropsProv().getOrNull()?.asFile
+            )
             String exportDir = "${pegaDir('derived-data', platforma)}/Exported-Products"
             String exportArq = (platforma == 'ios' ? 'ipa' : 'pkg')
             // Comando de Exportação requer um .plist, criado em xcode-project
             return xcConfig.comandoRemoto([
                 'xcrun', 'altool', '--upload-app',
-                '--username', appleIdProv.get(), 
-                '--password', appleSenhaProv.get(),
-                '--file', "${exportDir}/${xcConfig.nomeApp.get()}.${exportArq}" 
+                '--username', segredos.get('apple.appleId'),
+                '--password', segredos.get('apple.senha'),
+                '--file', "${exportDir}/${xcConfig.nomeApp.get()}.${exportArq}"
             ]).drop(1)
         }
     })
