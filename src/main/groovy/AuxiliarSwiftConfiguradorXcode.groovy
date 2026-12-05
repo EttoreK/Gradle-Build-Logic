@@ -63,6 +63,6 @@ abstract class AuxiliarSwiftConfiguradorXcode {
     String lerIdTime() {
         return AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
             arquivoSecreto.getOrNull()?.asFile
-        ).getOrDefault('apple.idTime', 'TAPABURACO')
+        ).getOrDefault('apple.time.id', 'TAPABURACO')
     }
 }

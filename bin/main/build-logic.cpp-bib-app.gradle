@@ -1,18 +1,11 @@
 // Declaração dos plugins
 // plugins {}
-// Provedores de propriedades
-Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
-    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
-)
 // Diretório de build isolado por biblioteca (build/cpp/bib/<modulo>)
-Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
-}
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
-    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+    nomeModProv.map { String mod ->
         String sub = mod.replaceFirst('^bib-', '').replace('-', '/')
-        "${base}/cpp/bib/${sub}"
+        "${org.gradle.api.Project.DEFAULT_BUILD_DIR_NAME}/cpp/bib/${sub}"
     }
 ))
 // Declaração dos plugins da biblioteca C++
@@ -23,6 +16,19 @@ plugins.apply(libs.plugins.buildLogicCppBibActions.get().getPluginId())
 
 Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
     Configuration cfg -> cfg.elements 
+}
+// Publica src/main como artefato consumível pelos apps e por outras bibliotecas C++
+configurations.consumable('cppBibElementos') {
+    extendsFrom(configurations.named('cppBib').get())
+    attributes {
+        attribute(
+            org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE,
+            objects.named(org.gradle.api.attributes.Usage, AuxiliarCppRecursosExternos.USO_CPP_BIB)
+        )
+    }
+    outgoing.artifact(layout.projectDirectory.dir('src/main')) {
+        type = 'directory'
+    }
 }
 // Configurações da biblioteca nativa
 library {
@@ -45,11 +51,18 @@ library {
     }
     // Enxerga headers de bibliotecas transitivas no plugin nativo
     privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
-        locs.collectMany { FileSystemLocation loc ->
-            File hdr = new File(loc.asFile, 'headers')
-            return hdr.exists() ? [hdr] : []
+    locs.collectMany { FileSystemLocation loc ->
+        List<File> dirs = []
+        File hdr = new File(loc.asFile, 'headers')
+        if (hdr.exists()) { dirs << hdr }
+        File bib = new File(loc.asFile, 'bib')
+        if (bib.exists()) {
+            dirs << bib
+            bib.eachDirRecurse { File sub -> dirs << sub }
         }
+        return dirs
     }
+}
 }
 // Configuração dos Testes
 unitTest {

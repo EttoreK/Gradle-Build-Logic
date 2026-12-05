@@ -13,7 +13,7 @@ Provider<Directory> projDirProv = objects.directoryProperty().convention(layout.
 Provider<Directory> srcDirProv = projDirProv.map { it.dir('src') }
 Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cpp.std', 'c++26') }
 Provider<String> cppEntregaOProv = progPropsProv.map {
-    it.get('cppEntregaWebO') ?: it.getOrDefault('cpp.entrega.o', '-O2')
+    it.get('cpp.web.entrega.o') ?: it.getOrDefault('cpp.entrega.o', '-O2')
 }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> deployDirProv = buildDirProv.dir('distributions')

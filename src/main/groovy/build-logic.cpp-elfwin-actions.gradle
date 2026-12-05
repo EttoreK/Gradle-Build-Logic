@@ -539,7 +539,7 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
 
         gppFlamas.addAll(pegaFlamasLink(alvo, arqtt, config, false)) // injeção de flags
 
-        if (eWindowsProv.get() && osAlvo == 'windows') {
+        if (ehLocal) {
             // Local no Windows usa Caminho Absoluto direto, sem matemática
             File destFolder = new File(instllDirProv.get().asFile, appDir)
             destFolder.mkdirs()
@@ -597,36 +597,34 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
         String appNome = appNomeProv.get()
         String osAlvo = alvo.toLowerCase()
         String nomeExe = alvo == 'Windows' ? "${appNome}.exe" : appNome
+        boolean ehLocal = (eWindowsProv.get() && osAlvo == 'windows') ||
+            (eLinuxProv.get() && osAlvo == 'linux')
+        String dirExe = ehLocal
+            ? new File(instllDirProv.get().asFile, appDir).absolutePath
+            : "build/install/${appDir}"
         
         List<String> cmds
-        if (eWindowsProv.get() && osAlvo == 'windows') {
-            File exeDir = new File(instllDirProv.get().asFile, appDir)
-            cmds = ["cd /d \"${exeDir.absolutePath}\"", '&&', 'start', '""', nomeExe]
+        if (osAlvo == 'windows') {
+            String dirWin = dirExe.replace('/', '\\')
+            cmds = [
+                ehLocal ? "cd /d \"${dirWin}\"" : "cd \"${dirWin}\"", '&&', 'start', '""', nomeExe
+            ]
         } else {
             String appDirRemoto = "build/install/${appDir}"
             if (osAlvo == 'windows') { 
                 cmds = ["cd \"${appDirRemoto.replace('/', '\\')}\"", '&&', 'start', '""', nomeExe] 
-            } else { 
-                if (config == 'Debug') {
-                    // No Debug, executa em primeiro plano e exibe os erros no console do Gradle
-                    cmds = [
-                        'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&', 
-                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' + 
-                        'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
-                        'export DISPLAY=:0', '&&', 
-                        "cd '${appDirRemoto}'", '&&', 
-                        "./${nomeExe}"
-                    ]
-                } else {
-                    cmds = [
-                        'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&',
-                        'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' + 
-                        'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
-                        'export DISPLAY=:0', '&&',
-                        "cd '${appDirRemoto}'", '&&',
-                        "nohup ./${nomeExe} >/dev/null 2>&1 </dev/null &"
-                    ]
-                }
+            } else {
+                // No Debug, executa em primeiro plano e exibe os erros no console do Gradle
+                cmds = [
+                    'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&',
+                    'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' +
+                    'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
+                    'export DISPLAY=:0', '&&',
+                    "cd '${dirExe}'", '&&',
+                    execCmd = (config == 'Debug')
+                        ? "./${nomeExe}"
+                        : "nohup ./${nomeExe} >/dev/null 2>&1 </dev/null &"
+                ]
             }
         }
         // Ícone do desktop só faz sentido se estiver rodando localmente no Linux
@@ -930,7 +928,7 @@ tasks.withType(LinkExecutable).configureEach {
     if (alvo == 'Windows' && !eTest) {
         mustRunAfter tasks.named('winIco')
         inputs.files(tasks.named('winIco'))
-    } else {
+    } else if (alvo == 'Linux' && !eTest) {
         mustRunAfter tasks.named('linIco')
         inputs.files(tasks.named('linIco'))
     }

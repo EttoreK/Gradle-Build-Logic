@@ -865,7 +865,7 @@ tasks.register('xIcone') {
         prcessoMesclar.waitForProcessOutput(System.out, erroM)
         if (prcessoMesclar.exitValue() != 0) { throw new GradleException(
             "Falha no ImageMagick (Apple): " + 
-            "${erroM.toString(java.nio.charset.StandardCharsets.UTF_8).trim()}"
+            "${erroM.toString().trim()}"
         )}
         // Escreve o manifesto JSON que diz ao compilador do Xcode o que é essa imagem
         new File(iconeDir, 'Contents.json').text = """

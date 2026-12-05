@@ -23,7 +23,7 @@ Provider<Boolean> jarMagroProv = providers.gradleProperty('buildMagroWeb').map {
     it.toBoolean() 
 }.orElse(gradle.startParameter.taskNames.any { it == 'submitWeb' || it.endsWith(':submitWeb') })
 Provider<String> mainClassProv = progPropsProv.map { Map<String, String> props ->
-    String classe = props.get('java.web.man.class')?.trim()
+    String classe = props.get('java.web.main.class')?.trim()
     if (classe) { return classe }
     String nomeApp = props.get('proj.nome')?.trim()
     String pacote = props.get('app.pacote')?.trim()

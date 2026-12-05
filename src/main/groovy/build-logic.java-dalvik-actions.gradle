@@ -153,17 +153,20 @@ tasks.register('runSimulatorAndroid', Exec){
     outputs.upToDateWhen { false }
 
     Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
-    Provider<String> appIdProv = progPropsProv.map { it.getOrDefault('app.pacote', 'com.modelo') }
+    Provider<String> pacoteProv = progPropsProv.map { it.getOrDefault('app.pacote', 'com.modelo') }
+    Provider<String> mainProv = progPropsProv.map { it.getOrDefault('java.main.pacote', '.app') }
 
     executable = 'adb'
     argumentProviders.add(new CommandLineArgumentProvider() {
         @Input Provider<String> getProjNome() { projNomeProv }
-        @Input Provider<String> getAppId() { appIdProv }
+        @Input Provider<String> getPacote() { pacoteProv }
+        @Input Provider<String> getMain() { mainProv }
 
         @Override Iterable<String> asArguments() {
-            String pacote = getAppId().get() + '.'
+            String pacote = getPacote().get()
+            String main = getMain().get()
             String app = getProjNome().get().toLowerCase()
-            return ['shell', 'am', 'start', '-n', "${pacote}${app}/${pacote}app.MainActivity"]
+            return ['shell', 'am', 'start', '-n', "${pacote}.${app}/${pacote}${main}.MainActivity"]
         }
     })
 }

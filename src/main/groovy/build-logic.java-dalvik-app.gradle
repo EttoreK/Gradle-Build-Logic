@@ -6,14 +6,11 @@ Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.
     providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
 )
 // Define o diretório de build usando o nome dinâmico da pasta
-Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
-}
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
-    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+    nomeModProv.map { String mod ->
         String sub = mod.replaceFirst('^app-', '').replace('-', '/')
-        "${base}/java/${sub}"
+        "${org.gradle.api.Project.DEFAULT_BUILD_DIR_NAME}/java/${sub}"
     }
 ))
 // Declaração dos plugins
@@ -90,9 +87,13 @@ android {
                 )
                 // Melhora a saída do log no terminal
                 testLogging {
+                    // Mostra no terminal os testes que passaram, foram pulados ou falharam
                     events = ['passed', 'skipped', 'failed'] // eventos que devem gerar mesagens
                     exceptionFormat = 'full' // mostra o stacktrace completo do erro
                     showStandardStreams = true // redireciona tuda saída de código para o terminal
+                    // Se der erro, mostra o rastro completo do problema
+                    showCauses = true
+                    showStackTraces = true
                 }
 
                 useJUnitPlatform() // habilita JUnit
@@ -148,20 +149,6 @@ androidComponents {
                 output.versionCode.map { "${projNomeProv.get()}-${it}-${variante.name}.apk" }
             )
         }
-    }
-}
-// Configuração de log dos testes unitários
-tasks.withType(Test).configureEach {
-    outputs.upToDateWhen { false }
-
-    testLogging {
-        // Mostra no terminal os testes que passaram, foram pulados ou falharam
-        events 'passed', 'skipped', 'failed'
-        showStandardStreams = true // saída padrão do console
-        // Se der erro, mostra o rastro completo do problema
-        exceptionFormat = 'full'
-        showCauses = true
-        showStackTraces = true
     }
 }
 // Bibliotecas para serem usadas no código

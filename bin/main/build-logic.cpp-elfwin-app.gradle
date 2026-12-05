@@ -3,14 +3,11 @@ Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.
     providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
 )
 // Define o diretório de build usando o nome dinâmico da pasta
-Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
-}
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
-    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+    nomeModProv.map { String mod ->
         String sub = mod.replaceFirst('^app-', '').replace('-', '/')
-        "${base}/cpp/${sub}"
+        "${org.gradle.api.Project.DEFAULT_BUILD_DIR_NAME}/cpp/${sub}"
     }
 ))
 // Declaração dos plugins da app

@@ -1,16 +1,9 @@
-// Atalhos para facilitar a leitura
-Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.obter(
-    providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.PROGRAMA
-)
 // Define o diretório de build usando o nome dinâmico da pasta
-Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
-}
 Provider<String> nomeModProv = objects.property(String).convention(name)
 layout.buildDirectory.set(layout.settingsDirectory.dir(
-    saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+    nomeModProv.map { String mod ->
         String sub = mod.replaceFirst('^bib-', '').replace('-', '/')
-        "${base}/java/bib/${sub}"
+        "${org.gradle.api.Project.DEFAULT_BUILD_DIR_NAME}/java/bib/${sub}"
     }
 ))
 // Declaração dos plugins
@@ -44,7 +37,7 @@ tasks.register('posBuildBib') {
         
         if (!xmlArq.contains('path="src/test/java"')) {
             novasEntradas.append(
-                '    <classpathentry kind="src" output="bin/main" path="src/test/java">\n' +
+                '    <classpathentry kind="src" output="bin/test" path="src/test/java">\n' +
                 '        <attributes>\n' +
                 '            <attribute name="gradle_scope" value="test"/>\n' +
                 '            <attribute name="gradle_used_by_scope" value="test"/>\n' +

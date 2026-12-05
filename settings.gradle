@@ -1,8 +1,3 @@
-// Busca o arquivo gradle.properties para definir como propsRaiz
-final Properties propsRaiz = new Properties()
-new File(settingsDir.parentFile, org.gradle.api.Project.GRADLE_PROPERTIES).withInputStream { 
-    propsRaiz.load(it) 
-}
 // Resolução de dependências
 dependencyResolutionManagement {
     // Aonde buscar para cumprir as dependências
@@ -14,8 +9,16 @@ dependencyResolutionManagement {
     // Acesso ao libs.versions.toml
     versionCatalogs {
         // Busca e define o libs.versions.toml como libs e usa como catálogo de versão
-        create(defaultLibrariesExtensionName.get()) {
-            from(files(new File(settingsDir.parentFile, propsRaiz.libsDir)))
+        String propsRaiz = org.gradle.api.Project.GRADLE_PROPERTIES
+        String nomeCatalogo = defaultLibrariesExtensionName.get()
+        create(nomeCatalogo) {
+            from(files(
+                new File(settingsDir.parentFile, propsRaiz.takeWhile { (it as char).isLetter() }
+            ).listFiles { File arq -> 
+                arq.isFile() && arq.name.startsWith(nomeCatalogo.concat(propsRaiz.find { 
+                    !(it as char).isLetter() 
+                }))
+            }?.sort { it.name }?.first()))
         }
     }
 }

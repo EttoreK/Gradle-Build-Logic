@@ -204,6 +204,10 @@ abstract class AuxiliarCppRecursosExternos {
         List<String> flamas = []
         File bibDir = new File(projDir, 'src/main/bib')
         if (bibDir.exists()) {
+            flamas << (
+                eRemoto ? '-Isrc/main/bib'
+                : "-I${bibDir.absolutePath.replace(File.separator, '/')}"
+            )
             bibDir.eachDirRecurse { File dir ->
                 if (eRemoto) {
                     String relativo = projDir.toPath().relativize(dir.toPath()).toString()

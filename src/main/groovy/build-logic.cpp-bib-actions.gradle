@@ -23,19 +23,6 @@ Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map {
 Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
     Configuration cfg -> cfg.elements 
 }
-// Publica src/main como artefato consumível pelos apps e por outras bibliotecas C++
-configurations.consumable('cppBibElementos') {
-    extendsFrom(configurations.named('cppBib').get())
-    attributes {
-        attribute(
-            org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE,
-            objects.named(org.gradle.api.attributes.Usage, AuxiliarCppRecursosExternos.USO_CPP_BIB)
-        )
-    }
-    outgoing.artifact(layout.projectDirectory.dir('src/main')) {
-        type = 'directory'
-    }
-}
 // Flamas mínimas da biblioteca (sem GUI nem servidor HTTP)
 Closure<List<String>> pegaFlamasCompBib = { String alvo, String arqtt, String config ->
     List<String> extras = (alvo.toLowerCase() == 'linux') ? ['-I/usr/include/jsoncpp'] : []
@@ -67,8 +54,7 @@ tasks.register('cleanBib') {
     group = 'Bib Actions'
     description = 'Limpa o diretório de build da biblioteca C++'
     outputs.upToDateWhen { false }
-    mustRunAfter tasks.named('clean')
-    inputs.files(tasks.named('clean'))
+    finalizedBy tasks.named('clean')
 }
 // Compila e executa os testes unitários isolados da biblioteca (GTest)
 tasks.register('testBib') {

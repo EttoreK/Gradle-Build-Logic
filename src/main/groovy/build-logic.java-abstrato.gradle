@@ -20,9 +20,8 @@ dependencies {
 }
 // Bloqueio de Kotlin nos classpaths da aplicação e testes
 configurations.matching {
-    it.name in [
-        'compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath'
-    ]
+    String nome = it.name.toLowerCase(Locale.ROOT)
+    nome.endsWith('compileclasspath') || nome.endsWith('runtimeclasspath')
 }.configureEach {
     exclude group: 'org.jetbrains.kotlin'
     exclude group: 'org.jetbrains.kotlinx'

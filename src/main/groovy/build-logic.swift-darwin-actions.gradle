@@ -385,7 +385,7 @@ Closure<Void> xarchive = { Task tarefa, String platforma, String sdk ->
         String app -> xDir.dir("derived-data/${platforma}/${app}-${platforma}.xcarchive")
     }
     Provider<String> categoriaProv = progPropsProv.map { 
-        it.getOrDefault('apple.category', 'app-store-connect') 
+        it.getOrDefault('apple.category', 'reference') 
     }
 
     tarefa.outputs.dir(xcConfig.eMac.flatMap { Boolean ehMac ->
@@ -401,8 +401,8 @@ Closure<Void> xarchive = { Task tarefa, String platforma, String sdk ->
             Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
                 getSegredosPropsProv().getOrNull()?.asFile
             )
-            String idTime = segredos.getOrDefault('apple.idTime', 'TAPABURACO')
-            String perfil = segredos.get('apple.nomePerfil')
+            String idTime = segredos.getOrDefault('apple.time.id', 'TAPABURACO')
+            String perfil = segredos.get('apple.perfil.nome')
             String categoria = getCategoriaProv().get()
             
             List<String> comandos = [
@@ -489,7 +489,7 @@ Closure<Void> xsubmit = { Task tarefa, String platforma ->
             // Comando de Exportação requer um .plist, criado em xcode-project
             return xcConfig.comandoRemoto([
                 'xcrun', 'altool', '--upload-app',
-                '--username', segredos.get('apple.appleId'),
+                '--username', segredos.get('apple.id'),
                 '--password', segredos.get('apple.senha'),
                 '--file', "${exportDir}/${xcConfig.nomeApp.get()}.${exportArq}"
             ]).drop(1)

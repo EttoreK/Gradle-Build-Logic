@@ -12,17 +12,14 @@ Provider<Map<String, String>> progPropsProv = AuxiliarGeralLeitorDePropriedades.
 Provider<RegularFile> segredosPropsProv = AuxiliarGeralLeitorDePropriedades.localizarArquivo(
     providers, layout.settingsDirectory, AuxiliarGeralLeitorDePropriedades.SECRETO
 )
-Provider<String> saidaBaseProv = progPropsProv.map {
-    it.getOrDefault('build.dir', 'build').replaceFirst('/+$', '')
-}
 Provider<String> nomeModProv = objects.property(String).convention(name)
 xcConfig.projDir.convention(layout.projectDirectory)
 xcConfig.rootDir.convention(layout.settingsDirectory)
 xcConfig.srcDir.convention(xcConfig.projDir.map { it.dir(AuxiliarSwiftConfiguradorXcode.MAIN_DIR) })
 xcConfig.nomeApp.convention(progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') })
-xcConfig.buildXDir.convention(saidaBaseProv.zip(nomeModProv) { String base, String mod ->
+xcConfig.buildXDir.convention(nomeModProv.map { String mod ->
     String sub = mod.replaceFirst('^app-', '').replace('-', '/')
-    "${base}/swift/${sub}"
+    "${org.gradle.api.Project.DEFAULT_BUILD_DIR_NAME}/swift/${sub}"
 })
 xcConfig.macDono.convention(localPropsProv.map { it.get('mac.dono') })
 xcConfig.macSede.convention(localPropsProv.map { it.get('mac.sede') })
