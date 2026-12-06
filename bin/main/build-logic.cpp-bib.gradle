@@ -41,6 +41,7 @@ library {
 
     source.from fileTree(dir: 'src/main/cpp', include: '**/*.cpp')
     source.from fileTree(dir: 'src/main/bib/cpp', include: '**/*.cpp')
+    privateHeaders.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaHeadersBibs(it) }
     publicHeaders.from 'src/main/headers'
     privateHeaders.from 'src/main/headers'
 
@@ -49,20 +50,6 @@ library {
         privateHeaders.from(bibBase)
         bibBase.eachDirRecurse { File subPasta -> privateHeaders.from(subPasta) }
     }
-    // Enxerga headers de bibliotecas transitivas no plugin nativo
-    privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
-    locs.collectMany { FileSystemLocation loc ->
-        List<File> dirs = []
-        File hdr = new File(loc.asFile, 'headers')
-        if (hdr.exists()) { dirs << hdr }
-        File bib = new File(loc.asFile, 'bib')
-        if (bib.exists()) {
-            dirs << bib
-            bib.eachDirRecurse { File sub -> dirs << sub }
-        }
-        return dirs
-    }
-}
 }
 // Configuração dos Testes
 unitTest {

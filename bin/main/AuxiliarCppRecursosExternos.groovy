@@ -1,10 +1,12 @@
 import groovy.io.FileType
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.GradleException
 
 abstract class AuxiliarCppRecursosExternos {
     static final String USO_CPP_BIB = 'cpp-bib-fontes'
+    private static final char[] HEX = '0123456789abcdef'.toCharArray()
     // Extrai o nome da biblioteca a partir de <bib>/src/main
     static String nomeBib(File bibMainDir) {
         return bibMainDir.parentFile?.parentFile?.name ?: bibMainDir.name
@@ -77,31 +79,11 @@ abstract class AuxiliarCppRecursosExternos {
         File frenteSVG = new File(asseiosDir, 'icones/appForeground.svg')
         if (!fundoSVG.exists() || !frenteSVG.exists() || !nomeIcone) { return }
 
-        if (!genDir.exists()) { genDir.mkdirs() }
         String arqIcone = nomeIcone.endsWith('.png') ? nomeIcone : "${nomeIcone}.png"
-        File pngInjetavel = new File(genDir, arqIcone)
-
-        String magickCmd = eWindows ? "${winDisc}:/msys64/ucrt64/bin/magick.exe" : 'magick'
-        List<String> mesclaCmd = [
-            magickCmd, '-background', 'none',
-            fundoSVG.absolutePath, frenteSVG.absolutePath,
-            '-gravity', 'center', '-composite', '-resize', '64x64',
-            pngInjetavel.absolutePath
-        ]
-
-        ProcessBuilder pb = new ProcessBuilder(mesclaCmd)
-        if (eWindows) {
-            pb.environment().put(
-                'PATH', 
-                "${winDisc}:/msys64/ucrt64/bin" + File.pathSeparator + pb.environment().get('PATH')
-            )
-        }
-
-        Process processo = pb.start()
-        processo.waitForProcessOutput(System.out, System.err)
-        if (processo.exitValue() != 0) {
-            throw new GradleException("Falha ao gerar ${arqIcone} via ImageMagick")
-        }
+        AuxiliarGeralIcones.mesclarIcone(
+            fundoSVG, frenteSVG, new File(genDir, arqIcone),
+            ['-resize', '64x64'], eWindows, winDisc
+        )
     }
     // Converte arquivos de asseios (+ ícone gerado opcional) em um header C++
     static void embuteRes(File asseiosDir, File genDir, String asseiosNome,
@@ -131,7 +113,11 @@ abstract class AuxiliarCppRecursosExternos {
                 arqvs.add("\t\t{\"${chaveMapa}\", std::vector<uint8_t>{}}")
             } else {
                 hpp.append("    const unsigned char ${nomeVar}[] = {")
-                hpp.append(bytes.collect { String.format('0x%02x', it) }.join(', '))
+                for (int i = 0; i < bytes.length; i++) {
+                    if (i > 0) { hpp.append(', ') }
+                    int b = bytes[i] & 0xFF
+                    hpp.append('0x').append(HEX[b >>> 4]).append(HEX[b & 0x0F])
+                }
                 hpp.append('};\n')
                 arqvs.add(
                     "\t\t{\"${chaveMapa}\", " +
@@ -451,6 +437,48 @@ abstract class AuxiliarCppRecursosExternos {
             } catch (Exception e) {
                 println ">> AVISO: VM Linux indisponível. ${e.message}"
             }
+        }
+    }
+
+    static List pegaDefinicoes(String taskName) {
+        return [
+            taskName.contains('Release') ? 'Release' : 'Debug',
+            (taskName.contains('Windows') || taskName.contains('windows')) ? 'Windows' : 'Linux',
+            (
+                taskName.contains('X86') && !taskName.contains('X86-64') && 
+                !taskName.contains('x86_64')
+            )
+                ? 'X86' : 'X86-64',
+            taskName.contains('Test') || taskName.contains('test')
+        ]
+    }
+
+    static List<File> coletaFontesBibs(Set<FileSystemLocation> locs) {
+        return locs.collectMany { FileSystemLocation loc ->
+            List<File> arqs = []
+            ['cpp', 'bib/cpp'].each { String sub ->
+                File pasta = new File(loc.asFile, sub)
+                if (pasta.exists()) {
+                    pasta.eachFileRecurse(FileType.FILES) { File arq ->
+                        if (arq.name.endsWith('.cpp')) { arqs << arq }
+                    }
+                }
+            }
+            return arqs
+        }
+    }
+
+    static List<File> coletaHeadersBibs(Set<FileSystemLocation> locs) {
+        return locs.collectMany { FileSystemLocation loc ->
+            List<File> dirs = []
+            File hdr = new File(loc.asFile, 'headers')
+            if (hdr.exists()) { dirs << hdr }
+            File bib = new File(loc.asFile, 'bib')
+            if (bib.exists()) {
+                dirs << bib
+                bib.eachDirRecurse { File sub -> dirs << sub }
+            }
+            return dirs
         }
     }
 }

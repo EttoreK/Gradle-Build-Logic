@@ -401,7 +401,7 @@ Closure<Void> xarchive = { Task tarefa, String platforma, String sdk ->
             Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
                 getSegredosPropsProv().getOrNull()?.asFile
             )
-            String idTime = segredos.getOrDefault('apple.time.id', 'TAPABURACO')
+            String idTime = xcConfig.lerIdTime()
             String perfil = segredos.get('apple.perfil.nome')
             String categoria = getCategoriaProv().get()
             
@@ -484,13 +484,18 @@ Closure<Void> xsubmit = { Task tarefa, String platforma ->
             Map<String, String> segredos = AuxiliarGeralLeitorDePropriedades.lerEmExecucao(
                 getSegredosPropsProv().getOrNull()?.asFile
             )
+            String appleId = segredos.get('apple.id')
+            String appleSenha = segredos.get('apple.senha')
+            if (!appleId || !appleSenha) {
+                throw new GradleException('Faltam apple.id ou apple.senha no secreto.properties!')
+            }
             String exportDir = "${pegaDir('derived-data', platforma)}/Exported-Products"
             String exportArq = (platforma == 'ios' ? 'ipa' : 'pkg')
             // Comando de Exportação requer um .plist, criado em xcode-project
             return xcConfig.comandoRemoto([
                 'xcrun', 'altool', '--upload-app',
-                '--username', segredos.get('apple.id'),
-                '--password', segredos.get('apple.senha'),
+                '--username', appleId,
+                '--password', appleSenha,
                 '--file', "${exportDir}/${xcConfig.nomeApp.get()}.${exportArq}"
             ]).drop(1)
         }

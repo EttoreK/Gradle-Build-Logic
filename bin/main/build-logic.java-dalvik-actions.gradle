@@ -42,99 +42,43 @@ tasks.register('posBuildAndroid') {
     inputs.file(classpathArqProv).optional()
 
     doLast {
-        File classpathArq = classpathArqProv.get().asFile
+        Map<String, String> blocos = [
+            'path="src/main/java"': '    <classpathentry kind="src" path="src/main/java"/>\n',
+            'path="src/test/java"':
+                '    <classpathentry kind="src" output="bin/test" path="src/test/java">\n' +
+                '        <attributes>\n' +
+                '            <attribute name="test" value="true"/>\n' +
+                '        </attributes>\n' +
+                '    </classpathentry>\n',
+            'path="src/androidTest/java"':
+                '    <classpathentry kind="src" output="bin/test" path="src/androidTest/java">\n' +
+                '        <attributes>\n' +
+                '            <attribute name="test" value="true"/>\n' +
+                '        </attributes>\n' +
+                '    </classpathentry>\n'
+        ]
 
-        if (classpathArq.exists() && classpathArq.canWrite()) {
-            List<RegularFile> bootArqs = bootClasspathProv.get()
-            String compDir = buildDirProv.get().asFile.absolutePath.replace(File.separator,'/')
-            String xmlOriginal = classpathArq.text
-            // String rDir = String.join('', compDir, '/intermediates/',
-            //     'compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar'
-            // )
-            StringBuilder novasBib = new StringBuilder()
-            // Lê o arquivo linha por linha e remove referências a arquivos que foram deletados
-            List<String> linhasLimpas = []
-            xmlOriginal.eachLine { String linha ->
-                String caminho = linha.contains('kind="lib"')
-                    ? linha.find(~/path="([^"]+)"/) { _, valor -> valor }
-                    : null
-                // Só mantém a linha se o arquivo realmente existir
-                if (!caminho || new File(caminho).exists()) { linhasLimpas << linha }
-            }
-            String xmlArq = linhasLimpas.join('\n')
-            // Injeção de pasta de código
-            if (!xmlArq.contains("path=\"src/main/java\"")) {
-                novasBib.append("    <classpathentry kind=\"src\" path=\"src/main/java\"/>\n")
-            }
-            // Injeção de pasta de código testes
-            if (!xmlArq.contains('path=\"src/test/java\"')) {
-                novasBib.append(
-                    '    <classpathentry kind=\"src\" output=\"bin/test\" ' + 
-                    'path=\"src/test/java\">\n' +
-                    '        <attributes>\n' +
-                    '            <attribute name=\"test\" value=\"true\"/>\n' +
-                    '        </attributes>\n' +
-                    '    </classpathentry>\n'
-                )
-            }
-            // Injeção de pasta de código androidTest
-            if (!xmlArq.contains('path=\"src/androidTest/java\"')) {
-                novasBib.append(
-                    '    <classpathentry kind=\"src\" output=\"bin/test\" ' +
-                    'path=\"src/androidTest/java\">\n' +
-                    '        <attributes>\n' +
-                    '            <attribute name=\"test\" value=\"true\"/>\n' +
-                    '        </attributes>\n' +
-                    '    </classpathentry>\n'
-                )
-            }
+        Set<File> jars = new LinkedHashSet<>()
+        List<RegularFile> bootArqs = bootClasspathProv.get()
+        if (!bootArqs.isEmpty()) { jars.add(bootArqs.first().asFile) }
 
-            if (!bootArqs.isEmpty()) {
-                String andrdArqs = bootArqs.first().asFile.absolutePath.replace(File.separator,'/')
-                // Verifica se já existe no XML, se não, injeção
-                if (!xmlArq.contains(andrdArqs)) {
-                    novasBib.append("    <classpathentry kind=\"lib\" path=\"${andrdArqs}\"/>\n")
+        [compDepProv, testDepProv, anddTestDepProv].each { Provider<Set<FileSystemLocation>> prov ->
+            prov.get().each { FileSystemLocation loc ->
+                File arq = loc.asFile
+                if (!arq.absolutePath.replace(File.separator, '/').contains('/aarLibraries/')) {
+                    jars.add(arq)
                 }
-            }
-            
-            // if (!xmlArq.contains(rDir)) {
-            //     novasBib.append("    <classpathentry kind=\"lib\" path=\"${rDir}\"/>\n")
-            // }
-            // Pega o JAR de qualquer outra lib que não virou AAR
-            Set<File> dependencias = new LinkedHashSet<>()
-            compDepProv.get().each { dependencias.add(it.asFile) }
-            testDepProv.get().each { dependencias.add(it.asFile) }
-            anddTestDepProv.get().each { dependencias.add(it.asFile) }
-            dependencias.each { File arq ->
-                String caminho = arq.absolutePath.replace(File.separator, '/')
-                // Filtra o que já é tratado pela pasta aarLibraries para evitar duplicar
-                if (caminho.endsWith('.jar') && !xmlArq.contains("path=\"${caminho}\"") 
-                    && !caminho.contains('/aarLibraries/')) {
-                    novasBib.append("    <classpathentry kind=\"lib\" path=\"${caminho}\"/>\n")
-                }
-            }
-            // Loop para encontrar todos os .jar de aarLibraries
-            File aarFolder = new File("${compDir}/aarLibraries")
-            if (aarFolder.exists()) {
-                aarFolder.eachFile { File arq ->
-                    if (arq.name.endsWith('.jar')) {
-                        String jarPath = arq.absolutePath.replace(File.separator, '/')
-                        if (!xmlArq.contains("path=\"${jarPath}\"")) {
-                            novasBib.append(
-                                "    <classpathentry kind=\"lib\" path=\"${jarPath}\"/>\n"
-                            )
-                        }
-                    }
-                }
-            }
-            // Gravação do arquivo
-            if (novasBib.length() > 0 || xmlArq != xmlOriginal) {
-                if (novasBib.length() > 0) {
-                    xmlArq = xmlArq.replace('</classpath>', "${novasBib.toString()}</classpath>")
-                }
-                classpathArq.text = xmlArq
             }
         }
+
+        File aarFolder = new File(buildDirProv.get().asFile, 'aarLibraries')
+        if (aarFolder.exists()) {
+            aarFolder.eachFile { File arq ->
+                if (arq.name.endsWith('.jar')) { jars.add(arq) }
+            }
+        }
+
+        AuxiliarJavaPercepcao.atualizarClasspath(classpathArqProv.get().asFile, jars, blocos)
     }
 }
 // Compila o Android

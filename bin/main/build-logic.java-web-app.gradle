@@ -66,36 +66,9 @@ tasks.register('posBuildWeb') {
     inputs.file(classpathArqProv).optional()
 
     doLast {
-        File classpathArq = classpathArqProv.get().asFile
-
-        if (classpathArq.exists() && classpathArq.canWrite()) {
-            String xmlOriginal = classpathArq.text
-            StringBuilder novasBib = new StringBuilder()
-
-            List<String> linhasLimpas = []
-            xmlOriginal.eachLine { String linha ->
-                String caminho = linha.contains('kind="lib"')
-                    ? linha.find(~/path="([^"]+)"/) { _, valor -> valor }
-                    : null
-                // Só mantém a linha se o arquivo realmente existir
-                if (!caminho || new File(caminho).exists()) { linhasLimpas << linha }
-            }
-            String xmlArq = linhasLimpas.join('\n')
-
-            compDepProv.get().each { FileSystemLocation loc ->
-                String caminho = loc.asFile.absolutePath.replace(File.separator, '/')
-                if (caminho.endsWith('.jar') && !xmlArq.contains("path=\"${caminho}\"")) {
-                    novasBib.append("    <classpathentry kind=\"lib\" path=\"${caminho}\"/>\n")
-                }
-            }
-
-            if (novasBib.length() > 0 || xmlArq != xmlOriginal) {
-                if (novasBib.length() > 0) {
-                    xmlArq = xmlArq.replace('</classpath>', "${novasBib.toString()}</classpath>")
-                }
-                classpathArq.text = xmlArq
-                println '>> INFO: .classpath de Java-Web atualizado.'
-            }
+        List<File> jars = compDepProv.get().collect { it.asFile }
+        if (AuxiliarJavaPercepcao.atualizarClasspath(classpathArqProv.get().asFile, jars)) {
+            println '>> INFO: .classpath de Java-Web atualizado.'
         }
     }
 }

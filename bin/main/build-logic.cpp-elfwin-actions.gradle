@@ -520,7 +520,9 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
         // Prepara o Wayland remotamente (Apenas para Linux)
         if (osAlvo == 'linux') {
             String xmlArq = '/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml'
-            String pasta = "build/tmp/wayland/${arqtt.toLowerCase()}" // pasta dentro da VM
+            String pasta = ehLocal ? new File(
+                buildDirProv.get().asFile, "tmp/wayland/${arqtt.toLowerCase()}"
+            ).absolutePath : "build/tmp/wayland/${arqtt.toLowerCase()}"
             String gccArqtt = arqtt == 'X86' ? '-m32' : '-m64'
             String wlCmd = "mkdir -p ${pasta} && " +
                 "wayland-scanner client-header ${xmlArq} ${pasta}/xdg-shell-client-protocol.h && " +
@@ -610,22 +612,18 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
                 ehLocal ? "cd /d \"${dirWin}\"" : "cd \"${dirWin}\"", '&&', 'start', '""', nomeExe
             ]
         } else {
-            String appDirRemoto = "build/install/${appDir}"
-            if (osAlvo == 'windows') { 
-                cmds = ["cd \"${appDirRemoto.replace('/', '\\')}\"", '&&', 'start', '""', nomeExe] 
-            } else {
-                // No Debug, executa em primeiro plano e exibe os erros no console do Gradle
-                cmds = [
-                    'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&',
-                    'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' +
-                    'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
-                    'export DISPLAY=:0', '&&',
-                    "cd '${dirExe}'", '&&',
-                    execCmd = (config == 'Debug')
-                        ? "./${nomeExe}"
-                        : "nohup ./${nomeExe} >/dev/null 2>&1 </dev/null &"
-                ]
-            }
+            String execCmd = (config == 'Debug')
+                ? "./${nomeExe}"
+                : "nohup ./${nomeExe} >/dev/null 2>&1 </dev/null &"
+            // No Debug, executa em primeiro plano e exibe os erros no console do Gradle
+            cmds = [
+                'export XDG_RUNTIME_DIR=/run/user/$(id -u)', '&&',
+                'export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | ' +
+                'head -n 1 | xargs basename 2>/dev/null || echo wayland-0)', '&&',
+                'export DISPLAY=:0', '&&',
+                "cd '${dirExe}'", '&&',
+                execCmd
+            ]
         }
         // Ícone do desktop só faz sentido se estiver rodando localmente no Linux
         if (osAlvo == 'linux' && eLinuxProv.get()) { 
@@ -678,74 +676,87 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
     tarefa.outputs.upToDateWhen { false } // testes devem sempre rodar
 
     tarefa.doFirst {
-        String appTestNome = "${appNomeProv.get()}Test" 
+        String appTestNome = "${appNomeProv.get()}Test"
         String osAlvo = alvo.toLowerCase()
         String nomeExe = alvo == 'Windows' ? "${appTestNome}.exe" : appTestNome
+        boolean ehLocal = (eWindowsProv.get() && osAlvo == 'windows') ||
+            (eLinuxProv.get() && osAlvo == 'linux')
         File exeLocalDir = new File(buildDirProv.get().asFile, "install/test/${testDir}")
-        AuxiliarCppRecursosExternos.copiaRes(
-            asseiosDirProv.get().asFile, exeLocalDir, astNomeProv.get()
-        )
+
+        if (ehLocal) {
+            AuxiliarCppRecursosExternos.copiaRes(
+                asseiosDirProv.get().asFile, exeLocalDir, astNomeProv.get()
+            )
+        }
+
+        String dirExec = ehLocal ? exeLocalDir.absolutePath : "build/install/test/${testDir}"
 
         if (osAlvo == 'linux') {
-            println ">> INFO: Compilando Testes [${alvo}-${arqtt}] nativamente na VM..."
-            String dirRemoto = "build/install/test/${testDir}"
+            println ">> INFO: Compilando Testes [${alvo}-${arqtt}]..."
+            String pastaWayland = ehLocal ? new File(
+                buildDirProv.get().asFile, "tmp/wayland/${arqtt.toLowerCase()}"
+            ).absolutePath : "build/tmp/wayland/${arqtt.toLowerCase()}"
             List<String> gppTestcmds = ['g++']
-            gppTestcmds.addAll(pegaFlamasComp(alvo, arqtt, config, true))
-
-            String pastaWayland = "build/tmp/wayland/${arqtt.toLowerCase()}"
+            gppTestcmds.addAll(pegaFlamasComp(alvo, arqtt, config, !ehLocal))
             gppTestcmds << "${pastaWayland}/xdg-shell-protocol.o"
             gppTestcmds << "-I${pastaWayland}"
 
-            gppTestcmds.addAll(
-                "\$(find src/main/cpp -name '*.cpp' ! -name 'app.cpp')",
-                "\$(find src/main/bib/cpp -name '*.cpp' 2>/dev/null || true)",
-                "\$(find src/test/cpp -name '*.cpp')",
-                "\$(find bibs -path '*/cpp/*.cpp' 2>/dev/null || true)",
-                '-o', "'${dirRemoto}/${nomeExe}'"
-            )
+            if (ehLocal) {
+                File projDir = projDirProv.get().asFile
+                gppTestcmds.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(
+                    projDir, false, cppBibsProv.get().collect { it.asFile }, true
+                ))
+                File pastaTeste = new File(projDir, 'src/test/cpp')
+                if (pastaTeste.exists()) {
+                    pastaTeste.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
+                        if (arq.name.endsWith('.cpp')) {
+                            gppTestcmds << projDir.toPath().relativize(arq.toPath())
+                                .toString().replace(File.separator, '/')
+                        }
+                    }
+                }
+            } else {
+                gppTestcmds.addAll(
+                    "\$(find src/main/cpp -name '*.cpp' ! -name 'app.cpp')",
+                    "\$(find src/main/bib/cpp -name '*.cpp' 2>/dev/null || true)",
+                    "\$(find src/test/cpp -name '*.cpp')",
+                    "\$(find bibs -path '*/cpp/*.cpp' 2>/dev/null || true)"
+                )
+            }
+
+            gppTestcmds.addAll(['-o', "'${dirExec}/${nomeExe}'"])
             gppTestcmds.addAll(pegaFlamasLink(alvo, arqtt, config, true))
 
             Process processoCompilar = comandoRemoto(osAlvo, [
-                "mkdir -p '${dirRemoto}'", '&&',
-                gppTestcmds.join(' ')
+                "mkdir -p '${dirExec}'", '&&', gppTestcmds.join(' ')
             ]).execute()
             processoCompilar.waitForProcessOutput(System.out, System.err)
-
             if (processoCompilar.exitValue() != 0) {
                 throw new GradleException('Falha ao compilar testes no Linux')
             }
         }
-        
+
         List<String> cmds
-        String dirRemoto = "build/install/test/${testDir}"
         if (osAlvo == 'windows') {
-            if (eWindowsProv.get()) {
-                // Usa o diretório absoluto local do exeDir
-                cmds = ["cd /d \"${exeLocalDir.absolutePath}\"", '&&', nomeExe]
-            } else {
-                cmds = ["cd \"${dirRemoto.replace(File.separator, '/')}\"", '&&', nomeExe]
-            }
+            String dirWin = dirExec.replace('/', '\\')
+            cmds = [ehLocal ? "cd /d \"${dirWin}\"" : "cd \"${dirWin}\"", '&&', nomeExe]
         } else {
             cmds = [
                 'export DISPLAY=:0', '&&',
                 'export XAUTHORITY=$(ls /run/user/$(id -u)/gdm/Xauthority',
                 '/run/user/$(id -u)/.mutter-Xwaylandauth*',
                 '/run/user/$(id -u)/Xauthority',
-                '~/.Xauthority 2>/dev/null | head -n 1)', 
-                '&&', "cd '${dirRemoto}'", '&&', "./${nomeExe}"
+                '~/.Xauthority 2>/dev/null | head -n 1)',
+                '&&', "cd '${dirExec}'", '&&', "./${nomeExe}"
             ]
         }
 
         println ">> INFO: Executando testes unitários em ${alvo}..."
-        String dirDireto = null
-        if (eWindowsProv.get() && osAlvo == 'windows') {
-            dirDireto = "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin"
-        }
-        Process processoTestar = comandoRemoto(
-            osAlvo, cmds, dirDireto
-        ).execute()
-        processoTestar.waitForProcessOutput(System.out, System.err) // no teste, espera GTest acabar
-        
+        String dirDireto = (eWindowsProv.get() && osAlvo == 'windows')
+            ? "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin"
+            : null
+        Process processoTestar = comandoRemoto(osAlvo, cmds, dirDireto).execute()
+        processoTestar.waitForProcessOutput(System.out, System.err)
         if (processoTestar.exitValue() != 0) {
             throw new GradleException('Os testes unitários do C++ falharam.')
         }
@@ -763,42 +774,12 @@ tasks.register('testLin32Release') { ctest(it, 'Linux', 'X86', 'Release') }
 // Cria um objeto para o ícone do aplicativo
 Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rcArq, 
     File obj32Arq, File obj64Arq ->
-    if (!fundoSVG.exists()) throw new GradleException('Faltou o SVG de Fundo!')
-    if (!frenteSVG.exists()) throw new GradleException('Faltou o SVG de Frente!')
-    
-    File buildDir = icoArq.parentFile
-    if (!buildDir.exists()) buildDir.mkdirs()
-        
     String msysDir = winDiscProv.get()
-    String magickCmd = eWindowsProv.get() ? "${msysDir}:/msys64/ucrt64/bin/magick.exe" : 'magick'
-    // Cria o ícone ICO padrão para o Windows Explorer
-    List<String> mesclaSVG = [
-        magickCmd,
-        '-background', 'none',
-        fundoSVG.absolutePath.replace('\\', '/'), // carrega a imagem de trás
-        frenteSVG.absolutePath.replace('\\', '/'), // carrega a imagem da frente
-        '-gravity', 'center', // centraliza o alinhamento
-        '-composite', // mescla as duas imagens
-        '-define', 'icon:auto-resize=256,128,64,48,32,16', 
-        icoArq.absolutePath.replace('\\', '/'), // salva o resultado
-    ]
-
-    // Configura o ProcessBuilder para o ImageMagick
-    ProcessBuilder pbMagick = new ProcessBuilder(mesclaSVG)
-    if (eWindowsProv.get()) {
-        // Injeta a pasta ucrt64/bin no PATH para o magick.exe encontrar as DLLs de SVG e do MSYS2
-        pbMagick.environment().put('PATH', "${msysDir}:/msys64/ucrt64/bin" + 
-            File.pathSeparator + pbMagick.environment().get('PATH')
-        )
-    }
-
-    StringBuilder erroM = new StringBuilder()
-    Process prcessoMesclar = pbMagick.start()
-    prcessoMesclar.waitForProcessOutput(System.out, erroM)
-    if (prcessoMesclar.exitValue() != 0) { 
-        throw new GradleException("Falha ao mesclar o ícone do Windows: ${erroM.toString().trim()}")
-    }
-    // processo RC normal do Windows
+    AuxiliarGeralIcones.mesclarIcone(
+        fundoSVG, frenteSVG, icoArq,
+        ['-define', 'icon:auto-resize=256,128,64,48,32,16'],
+        eWindowsProv.get(), msysDir
+    )
     rcArq.text = "id ICON \"${icoArq.absolutePath.replace(File.separator, '/')}\""
 
     Closure<Void> rodaWindres = { String cmd, File objArq, String extraDir ->
@@ -866,64 +847,26 @@ tasks.register('linIco') {
     outputs.file pngArqProv
     
     doLast {
-        File fundoSVG = fundoSvgProv.get().asFile
-        File frenteSVG = frenteSvgProv.get().asFile
-        File pngArq = pngArqProv.get().asFile
-        
-        if (!fundoSVG.exists()) throw new GradleException('Faltou o SVG de Fundo!')
-        if (!frenteSVG.exists()) throw new GradleException('Faltou o SVG de Frente!')
-        
-        File buildDir = pngArq.parentFile
-        if (!buildDir.exists()) buildDir.mkdirs()
-            
-        String magickCmd = eWindowsProv.get() 
-            ? "${winDiscProv.get()}:/msys64/ucrt64/bin/magick.exe" : 'magick'
-        List<String> mesclaSVG = [
-            magickCmd,
-            '-background', 'none',
-            fundoSVG.absolutePath, 
-            frenteSVG.absolutePath, 
-            '-gravity', 'center', '-composite', 
-            '-resize', '2048x2048', 
-            pngArq.absolutePath 
-        ]
-
-        ProcessBuilder pbLinMagick = new ProcessBuilder(mesclaSVG)
-        if (eWindowsProv.get()) {
-            pbLinMagick.environment().put('PATH', "${winDiscProv.get()}:/msys64/ucrt64/bin" + 
-                File.pathSeparator + pbLinMagick.environment().get('PATH')
-            )
-        }
-        
-        StringBuilder erroM = new StringBuilder()
-        Process processo = pbLinMagick.start()
-        processo.waitForProcessOutput(System.out, erroM)
-        if (processo.exitValue() != 0) { throw new GradleException(
-            "Falha ao gerar o ícone do Linux: ${erroM.toString().trim()}"
-        )}
+        AuxiliarGeralIcones.mesclarIcone(
+            fundoSvgProv.get().asFile, frenteSvgProv.get().asFile, pngArqProv.get().asFile,
+            ['-resize', '2048x2048'], eWindowsProv.get(), winDiscProv.get()
+        )
     }
 }
-
-Closure<List> pegeDefinicoes = { String name -> return [
-    name.contains('Release') ? 'Release' : 'Debug',
-    name.contains('Windows') || name.contains('windows') ? 'Windows' : 'Linux',
-    name.contains('X86') && !name.contains('X86-64') && !name.contains('x86_64') ? 'X86' : 'X86-64',
-    name.contains('Test') || name.contains('test')
-]}
 // Faz a compilação C++ depender da geração desse arquivo primeiro
 tasks.withType(CppCompile).configureEach {
     mustRunAfter tasks.named('criaAsseios') // roda a closure geradora antes de compilar
     inputs.files(tasks.named('criaAsseios'))
     
     String config, alvo, arqtt // false = Native/Local
-    (config, alvo, arqtt) = pegeDefinicoes(name)
+    (config, alvo, arqtt) = AuxiliarCppRecursosExternos.pegaDefinicoes(name)
     compilerArgs.addAll(providers.provider { pegaFlamasComp(alvo, arqtt, config, false)})
 }
 // Modifica a criação do executále para usar as bibliotecas necessárias
 tasks.withType(LinkExecutable).configureEach {
     String config, alvo, arqtt
     boolean eTest 
-    (config, alvo, arqtt, eTest) = pegeDefinicoes(name)
+    (config, alvo, arqtt, eTest) = AuxiliarCppRecursosExternos.pegaDefinicoes(name)
 
     if (alvo == 'Windows' && !eTest) {
         mustRunAfter tasks.named('winIco')

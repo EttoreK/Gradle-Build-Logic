@@ -820,53 +820,21 @@ tasks.register('xIcone') {
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }
     Provider<RegularFile> frenteSvgProv = asseiosDirProv.map { it.file('icones/appForeground.svg') }
     Provider<String> winDiscProv = localPropsProv.map { it.getOrDefault('unidade.win', 'C') }
-    Provider<Boolean> eLinuxProv = providers.systemProperty('os.name').map { 
-        it.toLowerCase().contains('linux') 
+    Provider<Boolean> eWindowsProv = providers.systemProperty('os.name').map {
+        it.toLowerCase().contains('windows')
     }
     
     inputs.files(fundoSvgProv, frenteSvgProv)
     outputs.dir xcassetsDirProv
     
     doLast { 
-        File fundoSVG = fundoSvgProv.get().asFile
-        File frenteSVG = frenteSvgProv.get().asFile
-        File xcassetsDir = xcassetsDirProv.get().asFile
-
-        if (!fundoSVG.exists()) throw new GradleException('Faltou o SVG de Fundo!')
-        if (!frenteSVG.exists()) throw new GradleException('Faltou o SVG de Frente!')
-        // Cria a estrutura exata do Xcode: Assets.xcassets/AppIcon.xcassetsDir
-        File iconeDir = new File(xcassetsDir, 'AppIcon.appiconset')
-        if (!iconeDir.exists()) iconeDir.mkdirs()
-        String magickCmd = (xcConfig.eMac.get() || eLinuxProv.get())
-            ? 'magick' : "${winDiscProv.get()}:/msys64/ucrt64/bin/magick.exe"
-
-        List<String> mesclaSVG = [
-            magickCmd, 
-            '-background', 'none', 
-            fundoSVG.absolutePath, 
-            frenteSVG.absolutePath, 
-            '-gravity', 'center', '-composite', 
-            '-resize', '1024x1024!', 
-            '-alpha', 'remove',
-            new File(iconeDir, 'app_apple_1024.png').absolutePath 
-        ]
-
-        // Configura o ProcessBuilder para o ImageMagick
-        ProcessBuilder pbMagick = new ProcessBuilder(mesclaSVG)
-        if (!(xcConfig.eMac.get() || eLinuxProv.get())) {
-            // Injeta a ucrt64/bin no PATH para o magick.exe encontrar as DLLs de SVG e do MSYS2
-            pbMagick.environment().put('PATH', "${winDiscProv.get()}:/msys64/ucrt64/bin" + 
-                File.pathSeparator + pbMagick.environment().get('PATH')
-            )
-        }
-
-        StringBuilder erroM = new StringBuilder()
-        Process prcessoMesclar = pbMagick.start()
-        prcessoMesclar.waitForProcessOutput(System.out, erroM)
-        if (prcessoMesclar.exitValue() != 0) { throw new GradleException(
-            "Falha no ImageMagick (Apple): " + 
-            "${erroM.toString().trim()}"
-        )}
+        File iconeDir = new File(xcassetsDirProv.get().asFile, 'AppIcon.appiconset')
+        AuxiliarGeralIcones.mesclarIcone(
+            fundoSvgProv.get().asFile, frenteSvgProv.get().asFile,
+            new File(iconeDir, 'app_apple_1024.png'),
+            ['-resize', '1024x1024!', '-alpha', 'remove'],
+            eWindowsProv.get(), winDiscProv.get()
+        )
         // Escreve o manifesto JSON que diz ao compilador do Xcode o que é essa imagem
         new File(iconeDir, 'Contents.json').text = """
         {

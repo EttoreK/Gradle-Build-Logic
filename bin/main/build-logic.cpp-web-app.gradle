@@ -18,6 +18,9 @@ plugins.apply(libs.plugins.buildLogicCppAbstrato.get().getPluginId()) // configu
 plugins.apply(libs.plugins.buildLogicCppWebActions.get().getPluginId()) // ações de build
 
 Provider<String> projNomeProv = progPropsProv.map { it.getOrDefault('proj.nome', 'Modelo') }
+Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
+    Configuration cfg -> cfg.elements 
+}
 // Configurações da aplicação nativa (servidor 64-bit)
 application {
     baseName.set(projNomeProv.map { "${it}Web" })
@@ -28,7 +31,8 @@ application {
 
     source.from fileTree(dir: 'src/main/cpp', include: '**/*.cpp')
     source.from fileTree(dir: 'src/main/bib/cpp', include: '**/*.cpp')
-
+    source.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaFontesBibs(it) }
+    privateHeaders.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaHeadersBibs(it) }
     privateHeaders.from 'src/main/headers'
 
     File bibBase = layout.projectDirectory.dir('src/main/bib').asFile
@@ -36,39 +40,6 @@ application {
         privateHeaders.from(bibBase)
         bibBase.eachDirRecurse { File subPasta ->
             privateHeaders.from(subPasta)
-        }
-    }
-
-    Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named(
-        'cppBibClasspath'
-    ).flatMap { Configuration cfg -> cfg.elements }
-
-    source.from cppBibsProv.map { Set<FileSystemLocation> locs ->
-        locs.collectMany { FileSystemLocation loc ->
-            List<File> arqs = []
-            ['cpp', 'bib/cpp'].each { String sub ->
-                File pasta = new File(loc.asFile, sub)
-                if (pasta.exists()) {
-                    pasta.eachFileRecurse(groovy.io.FileType.FILES) { File arq ->
-                        if (arq.name.endsWith('.cpp')) { arqs << arq }
-                    }
-                }
-            }
-            return arqs
-        }
-    }
-
-    privateHeaders.from cppBibsProv.map { Set<FileSystemLocation> locs ->
-        locs.collectMany { FileSystemLocation loc ->
-            List<File> dirs = []
-            File hdr = new File(loc.asFile, 'headers')
-            if (hdr.exists()) { dirs << hdr }
-            File bib = new File(loc.asFile, 'bib')
-            if (bib.exists()) {
-                dirs << bib
-                bib.eachDirRecurse { File sub -> dirs << sub }
-            }
-            return dirs
         }
     }
 }

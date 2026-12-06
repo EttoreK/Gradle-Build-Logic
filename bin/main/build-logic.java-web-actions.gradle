@@ -31,12 +31,12 @@ Provider<String> mainClassProv = progPropsProv.map { Map<String, String> props -
 }.orElse(tasks.named('resolveMainClassName').flatMap {
     it.outputFile.map { RegularFile arq -> arq.asFile.text.trim() }
 })
-
 Provider<List<String>> jarsIgnoradosProv = progPropsProv.map { Map<String, String> props ->
     props.getOrDefault('java.ignorar.jar', '').split(',').collect { it.trim() }.findAll { 
         !it.isEmpty() 
     }
 }
+Provider<String> webPortaProv = progPropsProv.map { it.getOrDefault('porta.web', '8080') }
 // Tarefas personalizadas
 tasks.named('jar') { enabled = false } // destivado para não gerar jar parciais
 // Configurado para alterar o nome do jar gerado e otimizar o tamanho do arquivo
@@ -110,12 +110,15 @@ tasks.register('orderLibs', Sync) {
     group = 'Web Actions'
     description = 'Copia as dependências para a pasta lib/'
     onlyIf{ jarMagroProv.get() }
-
     mustRunAfter tasks.named('orderJar') // obriga o JAR ser gerado primeiro
     
     into deployDirProv.map { it.dir('lib') }
-    from configurations.runtimeClasspath
-    exclude 'spring-boot-jarmode-tools-*.jar'
+    from configurations.named('runtimeClasspath')
+    exclude { FileTreeElement elem ->
+        String nome = elem.file.name
+        nome.startsWith('spring-boot-jarmode-tools') ||
+        jarsIgnoradosProv.get().any { String ig -> nome.startsWith(ig) }
+    }
 }
 // Apaga a pasta do inteira de build
 tasks.register('cleanWeb') {
@@ -132,7 +135,9 @@ tasks.register('minWebJar', proguard.gradle.ProGuardTask) {
     // .jar temporário apenas com classes magras
     Provider<RegularFile> miniJarProv = buildDirProv.file('intermediates/minified-project.jar')
     outjars miniJarProv
-    libraryjars "${System.getProperty('java.home')}/jmods"
+    libraryjars layout.files(javaToolchains.launcherFor(java.toolchain).map {
+        it.metadata.installationPath.dir('jmods')
+    })
     // Referencia as libs externas mas não inclui no processo de encolhimento
     libraryjars configurations.runtimeClasspath
     configuration layout.projectDirectory.file('proguard-web.pro')
@@ -189,7 +194,7 @@ tasks.register('runWeb') { // http://localhost:8080
     }
 
     doLast {
-        println '>> INFO: Aplicação web disponível em http://localhost:8080'
+        println ">> INFO: Aplicação web disponível em http://localhost:${webPortaProv.get()}"
     }
 }
 // Realiza todos os testes
@@ -220,29 +225,7 @@ tasks.withType(Test).configureEach {
         showStackTraces = true
     }
 
-    addTestListener(new org.gradle.api.tasks.testing.TestListener() {
-        void beforeSuite(org.gradle.api.tasks.testing.TestDescriptor suite) {}
-        void beforeTest(org.gradle.api.tasks.testing.TestDescriptor test) {}
-        void afterTest(
-            org.gradle.api.tasks.testing.TestDescriptor test, 
-            org.gradle.api.tasks.testing.TestResult result
-        ) {}
-        void afterSuite(
-            org.gradle.api.tasks.testing.TestDescriptor desc, 
-            org.gradle.api.tasks.testing.TestResult result) {
-            // Garante que é a execução raiz de todos os testes
-            if (!desc.parent) { 
-                println '\n======================================================================='
-                println "RESULTADO DOS TESTES: ${result.resultType}"
-                println """\
-                    || Total de testes: ${result.testCount} |
-                    | sucessos: ${result.successfulTestCount} |
-                    | falhas: ${result.failedTestCount} |
-                    | pulados: ${result.skippedTestCount} ||""".stripIndent().replaceAll('\n', '')
-                println '======================================================================='
-            }
-        }
-    })
+    addTestListener(AuxiliarJavaPercepcao.criarResumoTestesListener())
 }
 // Cria um ícone para a página web
 tasks.register('webIco') {
@@ -253,36 +236,16 @@ tasks.register('webIco') {
     Provider<RegularFile> fundoSvgProv = asseiosDirProv.map { it.file('icones/appBackground.svg') }
     Provider<RegularFile> frenteSvgProv = asseiosDirProv.map { it.file('icones/appForeground.svg') }
     Provider<RegularFile> pngArqProv = buildDirProv.file('generated/webIcoRes/static/favicon.png')
+    Provider<String> winDiscProv = localPropsProv.map { it.getOrDefault('unidade.win', 'C') }
     
     inputs.files(fundoSvgProv, frenteSvgProv)
     outputs.file pngArqProv
     
     doLast {
-        File fundoSVG = fundoSvgProv.get().asFile
-        File frenteSVG = frenteSvgProv.get().asFile
-        File pngArq = pngArqProv.get().asFile
-        String magik = !eWindowsProv.get() ? 'magick' :
-            "${localPropsProv.get().getOrDefault('unidade.win', 'C')}:/msys64/ucrt64/bin/magick.exe"
-        if (!fundoSVG.exists()) throw new GradleException('Faltou o SVG de Fundo!')
-        if (!frenteSVG.exists()) throw new GradleException('Faltou o SVG de Frente!')
-        
-        File buildDir = pngArq.parentFile
-        if (!buildDir.exists()) buildDir.mkdirs()
-        
-        Process processo = [
-            magik, 
-            '-background', 'none',
-            fundoSVG.absolutePath, 
-            frenteSVG.absolutePath, 
-            '-gravity', 'center', 
-            '-composite', 
-            '-resize', '2048x2048', 
-            pngArq.absolutePath 
-        ].execute()
-        processo.waitForProcessOutput(System.out, System.err)
-        if (processo.exitValue() != 0) {
-            throw new GradleException('Falha ao gerar o ícone da Web')
-        }
+        AuxiliarGeralIcones.mesclarIcone(
+            fundoSvgProv.get().asFile, frenteSvgProv.get().asFile, pngArqProv.get().asFile,
+            ['-resize', '2048x2048'], eWindowsProv.get(), winDiscProv.get()
+        )
     }
 }
 // Evia a nova versão para o servidor
@@ -355,10 +318,7 @@ tasks.register('submitWeb') {
             if (!caminhoRel.contains('/')) { caminhoRel = appJar } // sem versão
             // Calcula o Hash MD5 local
             caminhosLocais << caminhoRel
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance('MD5')
-            arquivo.eachByte(8192) { byte[] buffer, Integer len -> md.update(buffer, 0, len) }
-            // Se o hash remoto for diferente do local ou o arquivo não existir, vai para a lista
-            if (hashesMap[caminhoRel] != md.digest().encodeHex().toString()) {
+            if (hashesMap[caminhoRel] != AuxiliarGeralHash.calcularMd5(arquivo)) {
                 arqsMap << [arq: arquivo, dir: caminhoRel]
             }
         }

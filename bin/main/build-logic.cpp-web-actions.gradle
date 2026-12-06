@@ -434,9 +434,9 @@ tasks.register('submitWeb') {
         }
 
         // Calcula MD5 local e compara com o binário remoto
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance('MD5')
-        binLocal.eachByte(8192) { byte[] buf, int len -> md.update(buf, 0, len) }
-        String md5Local = md.digest().encodeHex().toString()
+        if (hashesMap[caminhoRel] != AuxiliarGeralHash.calcularMd5(arquivo)) {
+            arqsMap << [arq: arquivo, dir: caminhoRel]
+        }
 
         ByteArrayOutputStream saidaHash = new ByteArrayOutputStream()
         ByteArrayOutputStream erroHash = new ByteArrayOutputStream()
@@ -517,18 +517,14 @@ tasks.withType(CppCompile).configureEach {
     mustRunAfter tasks.named('criaAsseios')
     inputs.files(tasks.named('criaAsseios'))
 
-    String config = name.contains('Release') ? 'Release' : 'Debug'
-    String alvo = (name.contains('Windows') || name.contains('windows')) ? 'Windows' : 'Linux'
-    String arqtt = (name.contains('X86') && !name.contains('X86-64') && !name.contains('x86_64'))
-        ? 'X86' : 'X86-64'
+    String config, alvo, arqtt
+    (config, alvo, arqtt) = AuxiliarCppRecursosExternos.pegaDefinicoes(name)
     compilerArgs.addAll(providers.provider { pegaFlamasCompWeb(alvo, arqtt, config, false) })
 }
 
 tasks.withType(LinkExecutable).configureEach {
-    String config = name.contains('Release') ? 'Release' : 'Debug'
-    String alvo = (name.contains('Windows') || name.contains('windows')) ? 'Windows' : 'Linux'
-    String arqtt = (name.contains('X86') && !name.contains('X86-64') && !name.contains('x86_64'))
-        ? 'X86' : 'X86-64'
-    boolean eTeste = name.contains('Test') || name.contains('test')
+    String config, alvo, arqtt
+    boolean eTeste
+    (config, alvo, arqtt, eTeste) = AuxiliarCppRecursosExternos.pegaDefinicoes(name)
     linkerArgs.addAll(providers.provider { pegaFlamasLinkWeb(alvo, arqtt, config, eTeste) })
 }
