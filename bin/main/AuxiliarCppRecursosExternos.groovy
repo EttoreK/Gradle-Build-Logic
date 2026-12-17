@@ -7,9 +7,38 @@ import org.gradle.api.GradleException
 abstract class AuxiliarCppRecursosExternos {
     static final String USO_CPP_BIB = 'cpp-bib-fontes'
     private static final char[] HEX = '0123456789abcdef'.toCharArray()
+    static final List<String> SSH_OPCOES = [
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=10',
+        '-o', 'StrictHostKeyChecking=accept-new'
+    ]
     // Extrai o nome da biblioteca a partir de <bib>/src/main
     static String nomeBib(File bibMainDir) {
         return bibMainDir.parentFile?.parentFile?.name ?: bibMainDir.name
+    }
+
+    static void executar(List<String> cmd, File dirTrabalho = null, String msgErro = null) {
+        List<String> cmdStr = cmd.collect { it.toString() }
+        ProcessBuilder pb = new ProcessBuilder(cmdStr)
+        if (dirTrabalho != null) { pb.directory(dirTrabalho) }
+        Process proc = pb.start()
+        proc.outputStream.close() // fecha stdin para impedir travamento no Gradle Daemon
+        proc.waitForProcessOutput(System.out, System.err)
+        if (proc.exitValue() != 0) {
+            throw new GradleException(
+                msgErro ?: "Comando falhou (exit ${proc.exitValue()}): ${cmdStr.join(' ')}"
+            )
+        }
+    }
+
+    static String caminhoScp(File baseDir, File alvo) {
+        try {
+            return baseDir.toPath().toAbsolutePath().normalize().relativize(
+                alvo.toPath().toAbsolutePath().normalize()
+            ).toString().replace(File.separator, '/')
+        } catch (IllegalArgumentException ignored) {
+            return alvo.absolutePath.replace(File.separator, '/')
+        }
     }
     // Encapsula comandos locais (Windows/Linux) ou remotos via SSH para a VM
     static List<String> comandoRemoto(boolean eWindows, boolean eLinux, String osAlvo,
@@ -28,6 +57,11 @@ abstract class AuxiliarCppRecursosExternos {
             if (!dono || !sede || !dirRemoto) {
                 throw new GradleException('Credenciais não configuradas pra Windows')
             }
+            println ([
+                'ssh', "${dono}@${sede}",
+                "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & " +
+                "cd /d \"${dirRemoto}\" && ${entradaCmds.join(' ')}"
+            ].join(' '))
             return [
                 'ssh', "${dono}@${sede}",
                 "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & " +
@@ -276,13 +310,8 @@ abstract class AuxiliarCppRecursosExternos {
         return fontes
     }
     // Envia cada biblioteca C++ para <baseRemota>/bibs/<nome>/src/main via SCP
-    static void sincronizaBibs(
-        Closure<List<String>> executaRemoto,
-        String osAlvo,
-        String sshAcesso,
-        String baseRemota,
-        File projDir,
-        List<File> bibsDirs
+    static void sincronizaBibs(Closure<List<String>> executaRemoto, String osAlvo, String sshAcesso,
+        String baseRemota, File projDir, List<File> bibsDirs
     ) {
         if (!bibsDirs) { return }
 
@@ -290,26 +319,19 @@ abstract class AuxiliarCppRecursosExternos {
             if (!bibMainDir.exists()) { return }
             String nome = nomeBib(bibMainDir)
             String destinoDir = "${baseRemota}/bibs/${nome}/src"
-
             String cmdDir = (osAlvo == 'windows')
                 ? "if not exist \"${destinoDir.replace('/', '\\')}\" mkdir \"${destinoDir.replace('/', '\\')}\""
                 : "mkdir -p '${destinoDir}'"
-            Process procMk = executaRemoto(osAlvo, [cmdDir]).execute()
-            procMk.waitForProcessOutput(System.out, System.err)
-            if (procMk.exitValue() != 0) {
-                throw new GradleException("Falha ao preparar pasta remota da biblioteca '${nome}'!")
-            }
+            executar(executaRemoto(osAlvo, [cmdDir]), null,
+                "Falha ao preparar pasta remota da biblioteca '${nome}'!"
+            )
 
             println ">> INFO: [${osAlvo.capitalize()}] Enviando biblioteca '${nome}'..."
-            Process procScp = ([
-                'scp', '-r', '-p',
-                bibMainDir.absolutePath.replace(File.separator, '/'),
+            executar(['scp', '-r', '-p'] + SSH_OPCOES + [
+                caminhoScp(projDir, bibMainDir),
                 "${sshAcesso}:${destinoDir}/"
-            ]).execute(null, projDir)
-            procScp.waitForProcessOutput(System.out, System.err)
-            if (procScp.exitValue() != 0) {
-                throw new GradleException("Falha no upload da biblioteca '${nome}'!")
-            }
+            ], projDir, "Falha no upload da biblioteca '${nome}'!"
+            )
         }
     }
     // Flamas mínimas de compilação (aceita genDir nulo para bibliotecas sem asseios)
@@ -323,11 +345,15 @@ abstract class AuxiliarCppRecursosExternos {
         List<String> flamas = ["-std=${stdCpp}", opt, '-Wdeprecated']
 
         if (config == 'Debug') {
-            flamas << '-g'
+            flamas << '-g1'
             if (osAlvo == 'windows' && stdCpp == 'c++26') {
                 flamas << '-D__cpp_lib_constexpr_exceptions=0'
             }
+        } else if (config == 'Release' && osAlvo in ['windows', 'linux']) {
+            flamas.addAll(['-ffunction-sections', '-fdata-sections'])
+            if (osAlvo == 'linux') flamas << '-flto=auto'
         }
+
         if (osAlvo in ['windows', 'linux'] && arqtt in ['X86', 'X86-64']) {
             flamas << (arqtt == 'X86' ? '-m32' : '-m64')
         }
@@ -360,7 +386,13 @@ abstract class AuxiliarCppRecursosExternos {
         String osAlvo = alvo.toLowerCase()
         List<String> flamas = []
 
-        if (config == 'Release' && osAlvo in ['windows', 'linux']) { flamas << '-s' }
+        if (config == 'Release' && osAlvo in ['windows', 'linux']) { 
+            flamas << '-Wl,--gc-sections'
+            if (osAlvo == 'linux') {
+                flamas.addAll(['-flto=auto', '-flto-partition=one'])
+            }
+            flamas << '-s'
+        }
 
         if (osAlvo == 'windows') {
             if (flamasEstaticas) {
