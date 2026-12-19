@@ -1,6 +1,12 @@
 import groovy.io.FileType
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.GradleException
 
@@ -17,18 +23,48 @@ abstract class AuxiliarCppRecursosExternos {
         return bibMainDir.parentFile?.parentFile?.name ?: bibMainDir.name
     }
 
-    static void executar(List<String> cmd, File dirTrabalho = null, String msgErro = null) {
+    static String executar(List<String> cmd, File dirTrabalho = null, String msgErro = null,
+        String dirBinWin = null, boolean capturar = false
+    ) {
         List<String> cmdStr = cmd.collect { it.toString() }
         ProcessBuilder pb = new ProcessBuilder(cmdStr)
         if (dirTrabalho != null) { pb.directory(dirTrabalho) }
+        if (capturar) { pb.redirectErrorStream(true) }
+        if (dirBinWin) {
+            Map<String, String> amb = pb.environment()
+            String chavePath = amb.keySet().find { it.equalsIgnoreCase('PATH') } ?: 'PATH'
+            amb.put(
+                chavePath,
+                dirBinWin.replace('/', '\\') + File.pathSeparator + (amb.get(chavePath) ?: '')
+            )
+        }
+
         Process proc = pb.start()
-        proc.outputStream.close() // fecha stdin para impedir travamento no Gradle Daemon
+        proc.outputStream.close()
+
+        if (capturar) {
+            String saida = proc.inputStream.getText('UTF-8')
+            int codigo = proc.waitFor()
+            if (codigo != 0) {
+                throw new GradleException(
+                    (msgErro ?: "Erro ao executar:\n${cmdStr.join(' ')}") + "\n\n${saida}"
+                )
+            }
+            return saida
+        }
+
         proc.waitForProcessOutput(System.out, System.err)
         if (proc.exitValue() != 0) {
             throw new GradleException(
                 msgErro ?: "Comando falhou (exit ${proc.exitValue()}): ${cmdStr.join(' ')}"
             )
         }
+        return ''
+    }
+
+    static String hashCurto(String texto) {
+        MessageDigest md = MessageDigest.getInstance('SHA-256')
+        return md.digest(texto.getBytes('UTF-8')).encodeHex().toString().take(12)
     }
 
     static String caminhoScp(File baseDir, File alvo) {
@@ -49,21 +85,14 @@ abstract class AuxiliarCppRecursosExternos {
             if (!dono || !sede || !dirRemoto) {
                 throw new GradleException('Credenciais não configuradas pra Linux')
             }
-            return [
-                'ssh', "${dono}@${sede}",
+            return ['ssh', '-n'] + SSH_OPCOES + ["${dono}@${sede}",
                 "mkdir -p '${dirRemoto}' && cd '${dirRemoto}' && ${entradaCmds.join(' ')}"
             ]
         } else if (eLinux && osAlvo == 'windows') {
             if (!dono || !sede || !dirRemoto) {
                 throw new GradleException('Credenciais não configuradas pra Windows')
             }
-            println ([
-                'ssh', "${dono}@${sede}",
-                "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & " +
-                "cd /d \"${dirRemoto}\" && ${entradaCmds.join(' ')}"
-            ].join(' '))
-            return [
-                'ssh', "${dono}@${sede}",
+            return ['ssh', '-n'] + SSH_OPCOES + ["${dono}@${sede}",
                 "if not exist \"${dirRemoto}\" mkdir \"${dirRemoto}\" & " +
                 "cd /d \"${dirRemoto}\" && ${entradaCmds.join(' ')}"
             ]
@@ -92,7 +121,7 @@ abstract class AuxiliarCppRecursosExternos {
         File recursDir = new File(destinoDir, 'recursos')
         if (!recursDir.exists()) { recursDir.mkdirs() }
 
-        println ">> INFO: Copiando recursos de '${asseiosDir.name}' para '${recursDir.name}'..."
+        println ">> INFO: Copiando recursos de '${asseiosDir.name}' para '${recursDir.name}'"
         asseiosDir.eachFileRecurse { File arq ->
             File destArq = new File(
                 recursDir, asseiosDir.toPath().relativize(arq.toPath()).toString()
@@ -114,6 +143,7 @@ abstract class AuxiliarCppRecursosExternos {
         if (!fundoSVG.exists() || !frenteSVG.exists() || !nomeIcone) { return }
 
         String arqIcone = nomeIcone.endsWith('.png') ? nomeIcone : "${nomeIcone}.png"
+        genDir.mkdirs()
         AuxiliarGeralIcones.mesclarIcone(
             fundoSVG, frenteSVG, new File(genDir, arqIcone),
             ['-resize', '64x64'], eWindows, winDisc
@@ -178,6 +208,7 @@ abstract class AuxiliarCppRecursosExternos {
             File pngInjetavel = new File(genDir, arqIcone)
             if (pngInjetavel.exists()) {
                 adicionaBytes(arqIcone, pngInjetavel.readBytes())
+                pngInjetavel.delete()
             }
         }
 
@@ -218,23 +249,19 @@ abstract class AuxiliarCppRecursosExternos {
         }
     }
     // Coleta flamas -I de src/main/bib e das bibliotecas declaradas em cppBib
-    static List<String> coletaIncludesBib(
-        File projDir, boolean eRemoto, List<File> bibsDirs = []
-    ) {
+    static List<String> coletaIncludesBib(File projDir, boolean eRemoto, List<File> bibsDirs = []) {
         List<String> flamas = []
         File bibDir = new File(projDir, 'src/main/bib')
         if (bibDir.exists()) {
-            flamas << (
-                eRemoto ? '-Isrc/main/bib'
-                : "-I${bibDir.absolutePath.replace(File.separator, '/')}"
-            )
+            flamas.addAll(['-isystem',
+                eRemoto ? 'src/main/bib' : "${bibDir.absolutePath.replace(File.separator, '/')}"
+            ])
             bibDir.eachDirRecurse { File dir ->
-                if (eRemoto) {
-                    String relativo = projDir.toPath().relativize(dir.toPath()).toString()
-                    flamas << "-I${relativo.replace(File.separator, '/')}"
-                } else {
-                    flamas << "-I${dir.absolutePath.replace(File.separator, '/')}"
-                }
+                String rel = projDir.toPath().relativize(dir.toPath()).toString()
+                flamas.addAll(['-isystem', eRemoto
+                    ? rel.replace(File.separator, '/') 
+                    : dir.absolutePath.replace(File.separator, '/')
+                ])
             }
         }
 
@@ -252,28 +279,24 @@ abstract class AuxiliarCppRecursosExternos {
 
             File subBibDir = new File(bibMainDir, 'bib')
             if (subBibDir.exists()) {
-                flamas << (
-                    eRemoto ? "-Ibibs/${nome}/src/main/bib"
-                    : "-I${subBibDir.absolutePath.replace(File.separator, '/')}"
-                )
+                flamas.addAll(['-isystem', eRemoto 
+                    ? "bibs/${nome}/src/main/bib"
+                    : subBibDir.absolutePath.replace(File.separator, '/')
+                ])
                 subBibDir.eachDirRecurse { File dir ->
-                    if (eRemoto) {
-                        String rel = bibMainDir.toPath().relativize(dir.toPath()).toString()
-                        flamas << "-Ibibs/${nome}/src/main/${rel.replace(File.separator, '/')}"
-                    } else {
-                        flamas << "-I${dir.absolutePath.replace(File.separator, '/')}"
-                    }
+                    String rel = bibMainDir.toPath().relativize(dir.toPath()).toString()
+                    flamas.addAll(['-isystem', eRemoto
+                        ? "bibs/${nome}/src/main/${rel.replace(File.separator, '/')}"
+                        : dir.absolutePath.replace(File.separator, '/')
+                    ])
                 }
             }
         }
         return flamas
     }
     // Coleta arquivos .cpp locais e das bibliotecas declaradas em cppBib
-    static List<String> coletaFontesCpp(
-        File projDir,
-        boolean eRemoto = false,
-        List<File> bibsDirs = [],
-        boolean ignorarEntryPoint = false
+    static List<String> coletaFontesCpp(File projDir, boolean eRemoto = false,
+        List<File> bibsDirs = [], boolean ignorarEntryPoint = false
     ) {
         List<String> fontes = []
         ['src/main/cpp', 'src/main/bib/cpp'].each { String subDir ->
@@ -326,7 +349,7 @@ abstract class AuxiliarCppRecursosExternos {
                 "Falha ao preparar pasta remota da biblioteca '${nome}'!"
             )
 
-            println ">> INFO: [${osAlvo.capitalize()}] Enviando biblioteca '${nome}'..."
+            println ">> INFO: [${osAlvo.capitalize()}] Enviando biblioteca '${nome}'"
             executar(['scp', '-r', '-p'] + SSH_OPCOES + [
                 caminhoScp(projDir, bibMainDir),
                 "${sshAcesso}:${destinoDir}/"
@@ -335,8 +358,7 @@ abstract class AuxiliarCppRecursosExternos {
         }
     }
     // Flamas mínimas de compilação (aceita genDir nulo para bibliotecas sem asseios)
-    static List<String> pegaFlamasComp(
-        File projDir, File genDir, String alvo, String arqtt,
+    static List<String> pegaFlamasComp(File projDir, File genDir, String alvo, String arqtt,
         String config, boolean eRemoto, boolean eWindowsHost, String stdCpp = 'c++26',
         String otimizacao = null, List<String> flamasExtras = [], List<File> bibsDirs = []
     ) {
@@ -364,7 +386,7 @@ abstract class AuxiliarCppRecursosExternos {
                 if (eWindowsHost && osAlvo == 'windows') {
                     flamas << "-I${genDir.absolutePath.replace(File.separator, '/')}"
                 } else {
-                    flamas.addAll(['-Ibuild/tmp/generated', '-Ibuild/tmp'])
+                    flamas << '-Ibuild/generated'
                 }
             }
         } else {
@@ -386,11 +408,9 @@ abstract class AuxiliarCppRecursosExternos {
         String osAlvo = alvo.toLowerCase()
         List<String> flamas = []
 
-        if (config == 'Release' && osAlvo in ['windows', 'linux']) { 
+        if (config == 'Release' && osAlvo in ['windows', 'linux']) {
             flamas << '-Wl,--gc-sections'
-            if (osAlvo == 'linux') {
-                flamas.addAll(['-flto=auto', '-flto-partition=one'])
-            }
+            if (osAlvo == 'linux') flamas << '-flto=auto'
             flamas << '-s'
         }
 
@@ -440,7 +460,7 @@ abstract class AuxiliarCppRecursosExternos {
         List<String> winDeps = [], List<String> linDeps = [], boolean habilitarI386 = false
     ) {
         if (winDeps) {
-            println '>> INFO: Instalando dependências do Windows...'
+            println '>> INFO: Instalando dependências do Windows'
             try {
                 Process procWin = executaRemoto('windows', [
                     "${winDisc}:/msys64/usr/bin/bash.exe -l -c",
@@ -456,7 +476,7 @@ abstract class AuxiliarCppRecursosExternos {
         }
 
         if (linDeps) {
-            println '>> INFO: Instalando dependências do Linux...'
+            println '>> INFO: Instalando dependências do Linux'
             List<String> cmdsLin = []
             if (habilitarI386) { cmdsLin.addAll(['sudo dpkg --add-architecture i386', '&&']) }
             cmdsLin.addAll(['sudo apt update', '&&', 'sudo apt install', '-y', linDeps.join(' ')])
@@ -512,5 +532,280 @@ abstract class AuxiliarCppRecursosExternos {
             }
             return dirs
         }
+    }
+    // Lê apenas a 1ª regra do arquivo .d (ignora alvos phony do -MP)
+    static boolean precisaRecompilarObj(
+        File projDir, File srcArq, File objArq, File depArq, File pchGch = null
+    ) {
+        if (!objArq.exists() || !depArq.exists()) { return true }
+        long objTempo = objArq.lastModified()
+        if (srcArq.lastModified() > objTempo) { return true }
+        if (pchGch != null && pchGch.exists() && pchGch.lastModified() > objTempo) { return true }
+
+        String semQuebras = depArq.getText('UTF-8').replaceAll(/\\\r?\n/, ' ')
+        String primeiraRegra = semQuebras.readLines().find { it.contains(': ') }
+        if (!primeiraRegra) { return true }
+
+        String listaDeps = primeiraRegra.replaceFirst(/^.*?:\s+/, '').trim()
+        if (listaDeps.isEmpty()) { return true }
+
+        for (String depBruto : listaDeps.split(/(?<!\\)\s+/)) {
+            String dep = depBruto.replace('\\ ', ' ').trim()
+            if (dep.isEmpty()) { continue }
+            File depArqItem = new File(dep)
+            if (!depArqItem.isAbsolute()) { depArqItem = new File(projDir, dep) }
+            if (!depArqItem.exists() || depArqItem.lastModified() > objTempo) { return true }
+        }
+        return false
+    }
+    // Compila PCH opcional + objetos .o em paralelo com cache incremental e linka localmente
+    static void compilarELinkarLocal(
+        File projDir, File buildDir, String osAlvo, String arqtt, String config, String winDisc, 
+        List<String> compFlags, List<String> fontes, List<String> linkFlags, File saidaLocal, 
+        String pch = null, List<String> objsExtras = [], Closure<Boolean> filtroPch = null
+    ) {
+        boolean ehWin = (osAlvo == 'windows')
+        String msysSub = (arqtt == 'X86') ? 'mingw32' : 'ucrt64'
+        String gpp = ehWin ? "${winDisc}:/msys64/${msysSub}/bin/g++.exe" : 'g++'
+        String dirBinWin = ehWin ? "${winDisc}:/msys64/${msysSub}/bin" : null
+        String pchAtivo = (pch != null && !pch.trim().isEmpty()) ? pch : null
+
+        File objsDir = new File(
+            buildDir, "cache/objs/${osAlvo}/${arqtt.toLowerCase()}/${config.toLowerCase()}"
+        )
+        File pchDir = new File(objsDir, 'pch')
+        objsDir.mkdirs()
+        // Invalida .o e .gch somente se flags ou conteúdo do PCH mudarem
+        File hashArq = new File(objsDir, 'flags.hash')
+        String hashAtual = hashCurto(compFlags.join(' ') + '\n' + (pchAtivo ?: ''))
+        if (!hashArq.exists() || hashArq.getText('UTF-8').trim() != hashAtual) {
+            objsDir.deleteDir()
+            objsDir.mkdirs()
+            hashArq.setText(hashAtual, 'UTF-8')
+        }
+
+        File pchHdr = null
+        File pchGch = null
+        if (pchAtivo) {
+            pchDir.mkdirs()
+            pchHdr = new File(pchDir, 'pch.hpp')
+            pchGch = new File(pchDir, 'pch.hpp.gch')
+            File pchDep = new File(pchDir, 'pch.d')
+            if (!pchHdr.exists() || pchHdr.getText('UTF-8') != pchAtivo) {
+                pchHdr.setText(pchAtivo, 'UTF-8')
+            }
+            if (precisaRecompilarObj(projDir, pchHdr, pchGch, pchDep)) {
+                println ">> INFO: Gerando PCH [${osAlvo}-${arqtt}-${config}]"
+                List<String> cmdPch = [gpp] + compFlags + [
+                    '-MMD', '-MP', '-MF', pchDep.absolutePath.replace('\\', '/'),
+                    '-x', 'c++-header',
+                    pchHdr.absolutePath.replace('\\', '/'),
+                    '-o', pchGch.absolutePath.replace('\\', '/')
+                ]
+                String outPch = executar(cmdPch, projDir, 'Falha ao gerar PCH!', dirBinWin, true)
+                if (outPch.trim()) { print outPch }
+            }
+        }
+
+        Closure<Boolean> usaPchFn = filtroPch ?: { String f ->
+            f.startsWith('src/main/cpp/') || f.startsWith('src/test/cpp/')
+        }
+
+        List<File> todosObjs = []
+        List<Map> tarefasComp = []
+        fontes.each { String fonte ->
+            String fonteNorm = fonte.replace('\\', '/')
+            File srcArq = new File(fonteNorm)
+            if (!srcArq.isAbsolute()) { srcArq = new File(projDir, fonteNorm) }
+
+            String baseNome = srcArq.name.replaceAll(/\.cpp$/, '')
+            String sufixo = hashCurto(srcArq.canonicalPath.replace('\\', '/'))
+            File objArq = new File(objsDir, "${baseNome}_${sufixo}.o")
+            File depArq = new File(objsDir, "${baseNome}_${sufixo}.d")
+            boolean usaPch = (pchGch != null) && usaPchFn(fonteNorm)
+
+            todosObjs << objArq
+            if (precisaRecompilarObj(projDir, srcArq, objArq, depArq, usaPch ? pchGch : null)) {
+                tarefasComp << [src: srcArq, obj: objArq, dep: depArq, usaPch: usaPch]
+            }
+        }
+
+        if (!tarefasComp.isEmpty()) {
+            int threads = Math.max(
+                1, Math.min(tarefasComp.size(), Runtime.runtime.availableProcessors())
+            )
+            println ">> INFO: Compilando ${tarefasComp.size()}/${fontes.size()} arquivo(s) em ${threads} thread(s)"
+            ExecutorService pool = Executors.newFixedThreadPool(threads)
+            try {
+                List<Future<String>> futuros = tarefasComp.collect { Map<String, Object> item ->
+                    pool.submit({
+                        File src = (File) item.src
+                        File obj = (File) item.obj
+                        File dep = (File) item.dep
+                        List<String> cmd = [gpp] + compFlags
+                        if (item.usaPch) {
+                            cmd.addAll([
+                                '-Winvalid-pch', '-include', pchHdr.absolutePath.replace('\\', '/')
+                            ])
+                        }
+                        cmd.addAll([
+                            '-MMD', '-MP', '-MF', dep.absolutePath.replace('\\', '/'),
+                            '-c', src.absolutePath.replace('\\', '/'),
+                            '-o', obj.absolutePath.replace('\\', '/')
+                        ])
+                        String saida = executar(
+                            cmd, projDir, "Falha ao compilar ${src.name}!", dirBinWin, true
+                        )
+                        if (saida.trim()) {
+                            synchronized (System.out) { print saida }
+                        }
+                        return src.name
+                    } as Callable<String>)
+                }
+                for (Future<String> f : futuros) {
+                    try {
+                        f.get()
+                    } catch (ExecutionException e) {
+                        pool.shutdownNow()
+                        Throwable causa = e.cause
+                        throw (causa instanceof GradleException)
+                            ? (GradleException) causa
+                            : new GradleException(causa?.message ?: e.message, causa)
+                    }
+                }
+            } finally {
+                pool.shutdown()
+            }
+        } else {
+            println '>> INFO: Todos os objetos .o estão atualizados.'
+        }
+        // Response file (@link.rsp) evita estouro do limite de linha de comando no Windows
+        saidaLocal.parentFile.mkdirs()
+        File rspArq = new File(objsDir, "link_${saidaLocal.name}.rsp")
+        List<String> linhasRsp = todosObjs.collect { "\"${it.absolutePath.replace('\\', '/')}\"" }
+        objsExtras.each { String extra -> linhasRsp << "\"${extra.replace('\\', '/')}\"" }
+        linhasRsp.addAll(linkFlags.collect { String f ->
+            f.startsWith('-') ? f : "\"${f.replace('\\', '/')}\""
+        })
+        rspArq.setText(linhasRsp.join('\n'), 'UTF-8')
+
+        println ">> INFO: Linkando ${saidaLocal.name}"
+        List<String> cmdLink = [
+            gpp, '-o', saidaLocal.absolutePath.replace('\\', '/'),
+            "@${rspArq.absolutePath.replace('\\', '/')}"
+        ]
+
+        try {
+            String saidaLink = executar(
+                cmdLink, projDir, "Falha na linkagem de ${saidaLocal.name}!", dirBinWin, true
+            )
+            if (saidaLink.trim()) { print saidaLink }
+        } finally {
+            rspArq.delete()
+        }
+    }
+    // Compila na VM Linux via Makefile incremental + PCH opcional + make -j$(nproc)
+    static void compilarELinkarRemotoLinux(Closure<List<String>> executaRemoto, String sshAcesso, 
+        String baseRemota, File projDir, File buildDir, String arqtt, String config,
+        List<String> compFlags, List<String> fontes, List<String> linkFlags, String saidaRemota, 
+        String pch = null, List<String> objsExtras = [], Closure<Boolean> filtroPch = null
+    ) {
+        String chave = "${arqtt.toLowerCase()}/${config.toLowerCase()}"
+        String objRel = "build/cache/objs/linux/${chave}"
+        String pchAtivo = (pch != null && !pch.trim().isEmpty()) ? pch : null
+        String hashAtual = hashCurto(compFlags.join(' ') + '\n' + (pchAtivo ?: ''))
+
+        File dirMkLocal = new File(buildDir, "cache/remote_mk/${chave}")
+        dirMkLocal.mkdirs()
+
+        Closure<Boolean> usaPchFn = filtroPch ?: { String f ->
+            f.startsWith('src/main/cpp/') || f.startsWith('src/test/cpp/')
+        }
+
+        StringBuilder mk = new StringBuilder()
+        mk << "CXX := g++\n"
+        mk << "CXXFLAGS := ${compFlags.join(' ')}\n"
+        mk << "LDFLAGS := ${linkFlags.join(' ')}\n"
+        if (pchAtivo) {
+            mk << "PCH_HDR := ${objRel}/pch/pch.hpp\n"
+            mk << "PCH_GCH := \$(PCH_HDR).gch\n"
+            mk << "PCH_DEP := ${objRel}/pch/pch.d\n"
+        }
+        mk << "EXTRA_OBJS := ${objsExtras.join(' ')}\n"
+        mk << "TARGET := ${saidaRemota}\n\n"
+
+        List<String> objsRemotos = []
+        StringBuilder regras = new StringBuilder()
+        fontes.each { String fonte ->
+            String fonteNorm = fonte.replace('\\', '/')
+            String baseNome = new File(fonteNorm).name.replaceAll(/\.cpp$/, '')
+            String obj = "${objRel}/${baseNome}_${hashCurto(fonteNorm)}.o"
+            objsRemotos << obj
+            boolean usaPch = (pchAtivo != null) && usaPchFn(fonteNorm)
+            String depPch = usaPch ? ' $(PCH_GCH)' : ''
+            String flagPch = usaPch ? ' -Winvalid-pch -include $(PCH_HDR)' : ''
+            regras << "${obj}: ${fonteNorm}${depPch}\n"
+            regras << "\t@mkdir -p ${objRel}\n"
+            regras << "\t\$(CXX) \$(CXXFLAGS)${flagPch} -MMD -MP -c \$< -o \$@\n\n"
+        }
+
+        mk << "OBJS := ${objsRemotos.join(' ')}\n"
+        mk << "DEPS := \$(OBJS:.o=.d)\n\n"
+        mk << "all: \$(TARGET)\n\n"
+        if (pchAtivo) {
+            mk << "\$(PCH_GCH): \$(PCH_HDR)\n"
+            mk << "\t\$(CXX) \$(CXXFLAGS) -MMD -MP -MF \$(PCH_DEP) -x c++-header \$< -o \$@\n\n"
+        }
+        mk << "\$(TARGET): \$(OBJS) \$(EXTRA_OBJS)\n"
+        mk << "\t@mkdir -p \$(dir \$@)\n"
+        mk << "\t\$(CXX) \$(OBJS) \$(EXTRA_OBJS) \$(LDFLAGS) -o \$@\n\n"
+        mk << regras
+        mk << "-include \$(DEPS)\n"
+        if (pchAtivo) {
+            mk << "-include \$(PCH_DEP)\n"
+        }
+
+        File mkLocal = new File(dirMkLocal, 'Makefile')
+        String mkTexto = mk.toString()
+        if (!mkLocal.exists() || mkLocal.getText('UTF-8') != mkTexto) {
+            mkLocal.setText(mkTexto, 'UTF-8')
+        }
+
+        String cmdPrep = "mkdir -p '${objRel}/pch' && " +
+            "if [ \"\$(cat '${objRel}/flags.hash' 2>/dev/null)\" != '${hashAtual}' ]; then " +
+            "rm -rf '${objRel}'/*.o '${objRel}'/*.d '${objRel}/pch'/*.gch '${objRel}/pch'/*.d && " +
+            "printf '%s' '${hashAtual}' > '${objRel}/flags.hash'; fi"
+        executar(
+            executaRemoto('linux', [cmdPrep]), null,
+            'Falha ao preparar cache incremental na VM Linux!'
+        )
+
+        executar(
+            ['scp', '-p'] + SSH_OPCOES + [
+                caminhoScp(projDir, mkLocal),
+                "${sshAcesso}:${baseRemota}/${objRel}/Makefile"
+            ],
+            projDir, 'Falha ao enviar Makefile para a VM Linux!'
+        )
+
+        if (pchAtivo) {
+            // Só reescreve se mudou, preservando no scp -p para não invalidar o .gch
+            File pchLocal = new File(dirMkLocal, 'pch.hpp')
+            if (!pchLocal.exists() || pchLocal.getText('UTF-8') != pchAtivo) {
+                pchLocal.setText(pchAtivo, 'UTF-8')
+            }
+            executar(
+                ['scp', '-p'] + SSH_OPCOES + [
+                    caminhoScp(projDir, pchLocal),
+                    "${sshAcesso}:${baseRemota}/${objRel}/pch/pch.hpp"
+                ],
+                projDir, 'Falha ao enviar PCH para a VM Linux!'
+            )
+        }
+
+        executar(
+            executaRemoto('linux', ["make -j\$(nproc) -f '${objRel}/Makefile'"]),
+            null, "Falha na compilação incremental Linux [${arqtt}-${config}]!"
+        )
     }
 }

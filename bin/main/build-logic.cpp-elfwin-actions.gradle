@@ -17,7 +17,7 @@ Provider<String> cppStdProv = progPropsProv.map { it.getOrDefault('cpp.std', 'c+
 Provider<String> cppEntregaOProv = progPropsProv.map { it.getOrDefault('cpp.entrega.o', '-Os') }
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
-Provider<Directory> genDirProv = buildDirProv.dir('tmp/generated')
+Provider<Directory> genDirProv = buildDirProv.dir('generated')
 Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
     Configuration cfg -> cfg.elements 
 }
@@ -68,8 +68,7 @@ Closure<Void> desktop = { String appNome, String caminhoExe, String iconeOrigem 
 
     try {
         AuxiliarCppRecursosExternos.executar(
-            comandoRemoto('linux', [cmd]),
-            null,
+            comandoRemoto('linux', [cmd]), null,
             'Falha ao registrar o arquivo .desktop no Linux.'
         )
     } catch (Exception e) {
@@ -188,19 +187,23 @@ tasks.register('syncToLinux') {
     group = 'Elfwin Actions'
     description = 'Sincroniza os arquivos fonte para a VM Linux via SSH'
     onlyIf { eWindowsProv.get() }
-    // Regras de inputs
+
+    Provider<RegularFile> stampProv = buildDirProv.map { it.file('cache/stamps/sync-linux.stamp') }
+
     mustRunAfter tasks.named('criaAsseios'), tasks.named('linIco')
     inputs.files(tasks.named('criaAsseios'), tasks.named('linIco'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
     inputs.files cppBibsProv
-    outputs.upToDateWhen { true } // executa só 1 vez
+    outputs.file(stampProv)
+
     doFirst {
         // Prepara as pastas no Linux, adiciona o tmp e icones explicitamente
-        AuxiliarCppRecursosExternos.executar(
-            comandoRemoto('linux', ['mkdir', '-p', "'${linDirProv.get()}/build/tmp'", 
-            "'${linDirProv.get()}/build/icons'"]), null, 'Falha ao preparar diretórios na VM Linux!'
-        )
+        String base = linDirProv.get()
+        AuxiliarCppRecursosExternos.executar(comandoRemoto('linux', [
+            "rm -rf '${base}/src' '${base}/bibs' && " +
+            "mkdir -p '${base}/build' '${base}/build/icons'"
+        ]), null, 'Falha ao preparar diretórios na VM Linux!')
     }
     
     doLast {
@@ -209,21 +212,21 @@ tasks.register('syncToLinux') {
         File projDir = projDirProv.get().asFile
         List<String> scpBase = ['scp', '-r', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES
         
-        println '>> INFO: [Linux] Enviando arquivos fonte e recursos...'
+        println '>> INFO: [Linux] Enviando arquivos fonte e recursos'
         AuxiliarCppRecursosExternos.executar(scpBase + [
             AuxiliarCppRecursosExternos.caminhoScp(projDir, new File(projDir, 'src')),
             AuxiliarCppRecursosExternos.caminhoScp(projDir, asseiosDirProv.get().asFile),
             "${sshAcesso}:${base}/"
         ], projDir, 'Falha no upload dos fontes!')
         
-        println '>> INFO: [Linux] Enviando header gerado...'
+        println '>> INFO: [Linux] Enviando header gerado'
         AuxiliarCppRecursosExternos.executar(scpBase + [
             AuxiliarCppRecursosExternos.caminhoScp(projDir, genDirProv.get().asFile),
-            "${sshAcesso}:${base}/build/tmp/"
+            "${sshAcesso}:${base}/build/"
         ], projDir, 'Falha no upload dos headers gerados!')
         File iconePNG = new File(buildDirProv.get().asFile, 'app_linux.png')
         if (iconePNG.exists()) {
-            println '>> INFO: [Linux] Enviando ícone...'
+            println '>> INFO: [Linux] Enviando ícone'
             AuxiliarCppRecursosExternos.executar(
                 ['scp', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
                     AuxiliarCppRecursosExternos.caminhoScp(projDir, iconePNG),
@@ -236,6 +239,10 @@ tasks.register('syncToLinux') {
             comandoRemoto, 'linux', sshAcesso, base, projDir,
             cppBibsProv.get().collect { it.asFile }
         )
+
+        File stamp = stampProv.get().asFile
+        stamp.parentFile.mkdirs()
+        stamp.setText(System.currentTimeMillis().toString(), 'UTF-8')
         
         println '>> INFO: Sincronização para Linux concluída!'
     }
@@ -245,18 +252,25 @@ tasks.register('syncToWindows') {
     group = 'Elfwin Actions'
     description = 'Sincroniza os arquivos fonte para a VM Windows via SSH'
     onlyIf { eLinuxProv.get() }
+
+    Provider<RegularFile> stampProv = buildDirProv.map { 
+        it.file('cache/stamps/sync-windows.stamp') 
+    }
+
     mustRunAfter tasks.named('criaAsseios'), tasks.named('winIco')
     inputs.files(tasks.named('criaAsseios'), tasks.named('winIco'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
     inputs.files cppBibsProv
-    outputs.upToDateWhen { true } // executa só 1 vez
+    outputs.file(stampProv)
     
     doFirst {
         // Prepara as pastas no windows
         String baseWin = winDirProv.get().replace('/', '\\')
         AuxiliarCppRecursosExternos.executar(comandoRemoto('windows', [
-            "if not exist \"${baseWin}\\build\\tmp\" mkdir \"${baseWin}\\build\\tmp\"", '&',
+            "if exist \"${baseWin}\\src\" rmdir /s /q \"${baseWin}\\src\"", '&',
+            "if exist \"${baseWin}\\bibs\" rmdir /s /q \"${baseWin}\\bibs\"", '&',
+            "if not exist \"${baseWin}\\build\" mkdir \"${baseWin}\\build\"", '&',
             "if not exist \"${baseWin}\\build\\icons\" mkdir \"${baseWin}\\build\\icons\""
         ]), null, 'Falha ao preparar diretórios na VM Windows!')
     }
@@ -267,24 +281,23 @@ tasks.register('syncToWindows') {
         File projDir = projDirProv.get().asFile
         List<String> scpBase = ['scp', '-r', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES
         
-        println '>> INFO: [Windows] Enviando arquivos fonte e recursos...'
+        println '>> INFO: [Windows] Enviando arquivos fonte e recursos'
         AuxiliarCppRecursosExternos.executar(scpBase + [
             AuxiliarCppRecursosExternos.caminhoScp(projDir, new File(projDir, 'src')),
             AuxiliarCppRecursosExternos.caminhoScp(projDir, asseiosDirProv.get().asFile),
             "${sshAcesso}:${base}/"
         ], projDir, 'Falha no upload dos fontes!')
         
-        println '>> INFO: [Windows] Enviando header gerado...'
+        println '>> INFO: [Windows] Enviando header gerado'
         AuxiliarCppRecursosExternos.executar(scpBase + [
             AuxiliarCppRecursosExternos.caminhoScp(projDir, genDirProv.get().asFile),
-            "${sshAcesso}:${base}/build/tmp/"
+            "${sshAcesso}:${base}/build/"
         ], projDir, 'Falha no upload dos headers gerados!')
         
-        println '>> INFO: [Windows] Enviando ícones e RC...'
         File obj32Arq = new File(buildDirProv.get().asFile, 'icone32.o')
         File obj64Arq = new File(buildDirProv.get().asFile, 'icone64.o')
         if (obj32Arq.exists() && obj64Arq.exists()) {
-            println '>> INFO: [Windows] Enviando ícones e RC...'
+            println '>> INFO: [Windows] Enviando ícones e RC'
             AuxiliarCppRecursosExternos.executar(
                 ['scp', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
                     AuxiliarCppRecursosExternos.caminhoScp(projDir, obj32Arq),
@@ -299,6 +312,10 @@ tasks.register('syncToWindows') {
             cppBibsProv.get().collect { it.asFile }
         )
 
+        File stamp = stampProv.get().asFile
+        stamp.parentFile.mkdirs()
+        stamp.setText(System.currentTimeMillis().toString(), 'UTF-8')
+
         println '>> INFO: Sincronização para Windows concluída!'
     }
 }
@@ -306,21 +323,22 @@ tasks.register('syncToWindows') {
 tasks.register('cleanElfwin') {
     group = 'Elfwin Actions'
     description = 'Limpa os diretórios de build C++ localmente e nas VMs (via SSH)'
+    destroyables.register(buildDirProv)
 
     doLast {
         File dirLocal = buildDirProv.get().asFile
         if (dirLocal.exists()) {
-            println '>> INFO: [Local] Limpando diretório de build C++...'
+            println '>> INFO: [Local] Limpando diretório de build C++'
             dirLocal.deleteDir()
         }
         // Limpeza Remota na VM Linux
         if (eWindowsProv.get()) {
             try {
-                println '>> INFO: [Linux] Limpando diretório remoto via SSH...'
+                println '>> INFO: [Linux] Limpando diretório remoto via SSH'
                 // Manda um rm -rf na pasta build da VM Linux
-                comandoRemoto(
+                AuxiliarCppRecursosExternos.executar(comandoRemoto(
                     'linux', ["rm -rf '${linDirProv.get()}/build'"]
-                ).execute().waitForProcessOutput(System.out, System.err)
+                ))
             } catch(Exception e) { 
                 println '>> AVISO: Não foi possível limpar a VM Linux. Ela pode estar desligada.' 
             }
@@ -328,11 +346,11 @@ tasks.register('cleanElfwin') {
         // Limpeza Remota na VM Windows
         if (eLinuxProv.get()) {
             try {
-                println '>> INFO: [Windows] Limpando diretório remoto via SSH...'
+                println '>> INFO: [Windows] Limpando diretório remoto via SSH'
                 // Manda um rmdir (cmd) na pasta build da VM Windows
-                comandoRemoto(
+                AuxiliarCppRecursosExternos.executar(comandoRemoto(
                     'windows', ["rmdir /s /q \"${winDirProv.get()}/build\""]
-                ).execute().waitForProcessOutput(System.out, System.err)
+                ))
             } catch(Exception e) { 
                 println '>> AVISO: Não foi possível limpar a VM Windows. Ela pode estar desligada.' 
             }
@@ -472,79 +490,84 @@ Closure<Void> cbuild = { Task tarefa, String alvo, String arqtt, String config -
     })
 
     tarefa.doLast {
-        List<String> gppFlamas = []
-        Directory projDir = projDirProv.get()
-        
-        if (osAlvo == 'windows') {
-            gppFlamas.add(
-                "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin/g++.exe"
-            )
-        } else {
-            gppFlamas << 'g++'
-        }
-        
-        gppFlamas.addAll(pegaFlamasComp(alvo, arqtt, config, !ehLocal)) // injeção de flags
-        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(
-            projDir.asFile, !ehLocal, cppBibsProv.get().collect { it.asFile }
-        ))
-
+        File projDir = projDirProv.get().asFile
         String appNome = appNomeProv.get()
-        String nomeExe = alvo == 'Windows' ? "${appNome}.exe" : appNome
-        String saidaDir // saída do binário
-        // Prepara o Wayland remotamente (Apenas para Linux)
+        String nomeExe = (osAlvo == 'windows') ? "${appNome}.exe" : appNome
+        List<String> compFlags = pegaFlamasComp(alvo, arqtt, config, !ehLocal)
+        List<String> fontes = AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir, !ehLocal, cppBibsProv.get().collect { it.asFile }
+        )
+        List<String> objsExtras = []
+        // Prepara o protocolo Wayland (apenas Linux) e injeta no motor incremental
         if (osAlvo == 'linux') {
             String xmlArq = '/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml'
-            String pasta = ehLocal ? new File(
-                buildDirProv.get().asFile, "tmp/wayland/${arqtt.toLowerCase()}"
-            ).absolutePath : "build/tmp/wayland/${arqtt.toLowerCase()}"
-            String gccArqtt = arqtt == 'X86' ? '-m32' : '-m64'
-            String wlCmd = "mkdir -p ${pasta} && " +
-                "wayland-scanner client-header ${xmlArq} ${pasta}/xdg-shell-client-protocol.h && " +
-                "wayland-scanner private-code ${xmlArq} ${pasta}/xdg-shell-protocol.c && " +
-                "gcc ${gccArqtt} -c ${pasta}/xdg-shell-protocol.c -o ${pasta}/xdg-shell-protocol.o"
+            String dir = ehLocal ? new File(
+                buildDirProv.get().asFile, "generated/wayland/${arqtt.toLowerCase()}"
+            ).absolutePath : "build/generated/wayland/${arqtt.toLowerCase()}"
+            String gccArqtt = (arqtt == 'X86') ? '-m32' : '-m64'
+            String wlCmd = "mkdir -p '${dir}' && " +
+                "wayland-scanner client-header '${xmlArq}' '${dir}/xdg-shell-client-protocol.h'" +
+                " && wayland-scanner private-code '${xmlArq}' '${dir}/xdg-shell-protocol.c' && " +
+                "gcc ${gccArqtt} -c '${dir}/xdg-shell-protocol.c' -o '${dir}/xdg-shell-protocol.o'" +
+                " && rm -f '${dir}/xdg-shell-protocol.c'"
             
-            Process procWl = comandoRemoto(osAlvo, [wlCmd]).execute()
-            procWl.waitForProcessOutput(System.out, System.err)
-            if (procWl.exitValue() != 0) {
-                throw new GradleException("Falha ao gerar protocolo Wayland [${alvo}-${arqtt}]")
-            }
+            AuxiliarCppRecursosExternos.executar(
+                comandoRemoto(osAlvo, [wlCmd]), null,
+                "Falha ao gerar protocolo Wayland [${alvo}-${arqtt}]"
+            )
             // Adiciona o C gerado do Wayland na compilação e a pasta no Include
-            gppFlamas << "${pasta}/xdg-shell-protocol.o"
-            gppFlamas << "-I${pasta}"
+            objsExtras << "${dir}/xdg-shell-protocol.o"
+            compFlags << "-I${dir}"
         }
 
-        gppFlamas.addAll(pegaFlamasLink(alvo, arqtt, config, false)) // injeção de flags
+        List<String> linkFlags = pegaFlamasLink(alvo, arqtt, config, false)
+        File saidaLocal = new File(new File(instllDirProv.get().asFile, appDir), nomeExe)
 
+        println ">> INFO: Compilando [${alvo}-${arqtt}-${config}]"
         if (ehLocal) {
-            // Local no Windows usa Caminho Absoluto direto, sem matemática
-            File destFolder = new File(instllDirProv.get().asFile, appDir)
-            destFolder.mkdirs()
-            saidaDir = new File(destFolder, nomeExe).absolutePath.replace('\\', '/')
+            AuxiliarCppRecursosExternos.compilarELinkarLocal(
+                projDir, buildDirProv.get().asFile, osAlvo, arqtt, config,
+                winDiscProv.get(), compFlags, fontes, linkFlags, saidaLocal, null, objsExtras
+            )
+            println ">> INFO: Sucesso! Binário salvo em: ${saidaLocal.absolutePath}"
+        } else if (osAlvo == 'linux') {
+            String sshAcesso = "${linDonoProv.get()}@${linSedeProv.get()}"
+            String saidaRemota = "build/install/${appDir}/${nomeExe}"
+            AuxiliarCppRecursosExternos.compilarELinkarRemotoLinux(
+                comandoRemoto, sshAcesso, linDirProv.get(), projDir, buildDirProv.get().asFile,
+                arqtt, config, compFlags, fontes, linkFlags, saidaRemota, null, objsExtras
+            )
+            // Copia o binário de volta para satisfazer tarefa.outputs.file e manter UP-TO-DATE real
+            saidaLocal.parentFile.mkdirs()
+            AuxiliarCppRecursosExternos.executar(
+                ['scp', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                    "${sshAcesso}:${linDirProv.get()}/${saidaRemota}",
+                    AuxiliarCppRecursosExternos.caminhoScp(projDir, saidaLocal)
+                ], projDir, "Falha ao baixar o binário Linux [${arqtt}-${config}] da VM!"
+            )
+            println ">> INFO: Sucesso! Binário salvo em: ${saidaLocal.absolutePath}"
         } else {
-            // Remoto no SSH sempre será "build/..." a partir da raiz da VM
+            // Host Linux compilando remotamente na VM Windows
             String appDirRemoto = "build/install/${appDir}"
             String winDir = appDirRemoto.replace('/', '\\')
-            String dirCmd = osAlvo == 'windows' 
-                ? "if not exist \"${winDir}\" mkdir \"${winDir}\"" 
-                : "mkdir -p '${appDirRemoto}'"
-            comandoRemoto(osAlvo, [dirCmd]).execute().waitForProcessOutput()
-            saidaDir = "${appDirRemoto}/${nomeExe}"
-        }
-        gppFlamas << '-o' << "\"${saidaDir}\""
+            AuxiliarCppRecursosExternos.executar(
+                comandoRemoto(osAlvo, ["if not exist \"${winDir}\" mkdir \"${winDir}\""])
+            )
+            String saidaRemota = "${appDirRemoto}/${nomeExe}"
+            List<String> gppCmd = [
+                "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin/g++.exe"
+            ]
+            gppCmd.addAll(compFlags)
+            gppCmd.addAll(fontes)
+            gppCmd.addAll(linkFlags)
+            gppCmd << '-o' << "\"${saidaRemota}\""
 
-        println ">> INFO: Compilando [${alvo}-${arqtt}] nativamente na VM..."
-        // Passa o caminho exato do MSYS2 para blindar as DLLs do Windows
-        String dirDireto = null
-        if (eWindowsProv.get() && osAlvo == 'windows') {
-            dirDireto = "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin"
+            AuxiliarCppRecursosExternos.executar(
+                comandoRemoto(osAlvo, [gppCmd.join(' ')]), null,
+                "Falha na compilação do C++ [${alvo}-${arqtt}]"
+            )
+            println ">> INFO: Sucesso! Binário salvo na VM em: ${saidaRemota}"
         }
-        Process processoCompilar = comandoRemoto(osAlvo, [gppFlamas.join(' ')], dirDireto).execute()
-        processoCompilar.waitForProcessOutput(System.out, System.err) // devolve a saída limpa
-        
-        if (processoCompilar.exitValue() != 0) {
-            throw new GradleException("Falha na compilação do C++ [${alvo}-${arqtt}]")
-        }
-        println ">> INFO: Sucesso! Binário salvo em: ${saidaDir}"
     }
 }
 // Tarefas de build
@@ -599,7 +622,7 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
                 execCmd
             ]
         }
-        // Ícone do desktop só faz sentido se estiver rodando localmente no Linux
+
         if (osAlvo == 'linux') {
             String baseLin = linDirProv.orNull?.replaceFirst('/+$', '')
             String exeDesktop = ehLocal
@@ -611,7 +634,7 @@ Closure<Void> crun = { Task tarefa, String alvo, String arqtt, String config ->
             desktop(appNome, exeDesktop, icoDesktop)
         }
 
-        println ">> INFO: Executando ${alvo}..."
+        println ">> INFO: Executando ${alvo}"
         String dirDireto = null
         if (eWindowsProv.get() && osAlvo == 'windows') {
             dirDireto = "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin"
@@ -671,10 +694,10 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
         String dirExec = ehLocal ? exeLocalDir.absolutePath : "build/install/test/${testDir}"
 
         if (osAlvo == 'linux') {
-            println ">> INFO: Compilando Testes [${alvo}-${arqtt}]..."
+            println ">> INFO: Compilando Testes [${alvo}-${arqtt}]"
             String pastaWayland = ehLocal ? new File(
-                buildDirProv.get().asFile, "tmp/wayland/${arqtt.toLowerCase()}"
-            ).absolutePath : "build/tmp/wayland/${arqtt.toLowerCase()}"
+                buildDirProv.get().asFile, "generated/wayland/${arqtt.toLowerCase()}"
+            ).absolutePath : "build/generated/wayland/${arqtt.toLowerCase()}"
             List<String> gppTestcmds = ['g++']
             gppTestcmds.addAll(pegaFlamasComp(alvo, arqtt, config, !ehLocal))
             gppTestcmds << "${pastaWayland}/xdg-shell-protocol.o"
@@ -695,12 +718,12 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
                     }
                 }
             } else {
-                gppTestcmds.addAll(
+                gppTestcmds.addAll([
                     "\$(find src/main/cpp -name '*.cpp' ! -name 'app.cpp')",
                     "\$(find src/main/bib/cpp -name '*.cpp' 2>/dev/null || true)",
                     "\$(find src/test/cpp -name '*.cpp')",
                     "\$(find bibs -path '*/cpp/*.cpp' 2>/dev/null || true)"
-                )
+                ])
             }
 
             gppTestcmds.addAll(['-o', "'${dirExec}/${nomeExe}'"])
@@ -730,7 +753,7 @@ Closure<Void> ctest = { Task tarefa, String alvo, String arqtt, String config ->
             ]
         }
 
-        println ">> INFO: Executando testes unitários em ${alvo}..."
+        println ">> INFO: Executando testes unitários em ${alvo}"
         String dirDireto = (eWindowsProv.get() && osAlvo == 'windows')
             ? "${winDiscProv.get()}:/msys64/${arqtt == 'X86' ? 'mingw32' : 'ucrt64'}/bin"
             : null
@@ -804,8 +827,10 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
         
         if (eWindowsProv.get() && extraDir != null) {
             // Injeta a pasta bin exata no início do path do Windows
-            pb.environment().put(
-                'PATH', extraDir + File.pathSeparator + pb.environment().get('PATH')
+            Map<String, String> amb = pb.environment()
+            String chavePath = amb.keySet().find { it.equalsIgnoreCase('PATH') } ?: 'PATH'
+            amb.put(chavePath, extraDir.replace('/', '\\') + File.pathSeparator + 
+                (amb.get(chavePath) ?: '')
             )
         }
         
@@ -817,14 +842,19 @@ Closure<Void> criaIcoWin = { File fundoSVG, File frenteSVG, File icoArq, File rc
         )}
     }
     // Injeção isolada para 32 e 64 bits
-    if (eWindowsProv.get()) {
-        rodaWindres("${msysDir}:/msys64/mingw32/bin/windres.exe", 
-            obj32Arq, "${msysDir}:/msys64/mingw32/bin")
-        rodaWindres("${msysDir}:/msys64/ucrt64/bin/windres.exe", 
-            obj64Arq, "${msysDir}:/msys64/ucrt64/bin")
-    } else {
-        rodaWindres('i686-w64-mingw32-windres', obj32Arq, null)
-        rodaWindres('x86_64-w64-mingw32-windres', obj64Arq, null)
+    try {
+        if (eWindowsProv.get()) {
+            rodaWindres("${msysDir}:/msys64/mingw32/bin/windres.exe",
+                obj32Arq, "${msysDir}:/msys64/mingw32/bin")
+            rodaWindres("${msysDir}:/msys64/ucrt64/bin/windres.exe",
+                obj64Arq, "${msysDir}:/msys64/ucrt64/bin")
+        } else {
+            rodaWindres('i686-w64-mingw32-windres', obj32Arq, null)
+            rodaWindres('x86_64-w64-mingw32-windres', obj64Arq, null)
+        }
+    } finally {
+        rcArq.delete()
+        icoArq.delete()
     }
 }
 // Tarefa Mestra que administra a Closure

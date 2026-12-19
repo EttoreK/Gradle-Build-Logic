@@ -33,11 +33,13 @@ Closure<List<String>> pegaFlamasCompBib = { String alvo, String arqtt, String co
     )
 }
 
-Closure<List<String>> pegaFlamasLinkBib = { String alvo, String arqtt, String config, Boolean eTeste 
+Closure<List<String>> pegaFlamasLinkBib = { String alvo, String arqtt, String config, Boolean eTeste
     ->
     String osAlvo = alvo.toLowerCase()
-    List<String> estaticas = (osAlvo == 'windows') ? ['-ljsoncpp'] : []
-    List<String> dinamicas = (osAlvo == 'linux') ? ['-ljsoncpp'] : []
+    List<String> estaticas = (osAlvo == 'windows') ? ['-ljsoncpp', '-lcrypto'] : []
+    List<String> dinamicas = (osAlvo == 'windows')
+        ? ['-lws2_32', '-lcrypt32', '-lbcrypt']
+        : (osAlvo == 'linux' ? ['-ljsoncpp', '-lcrypto'] : [])
     if (eTeste) {
         dinamicas.addAll(
             osAlvo == 'windows'
@@ -93,39 +95,26 @@ tasks.register('testBib') {
                 ).toString().replace(File.separator, '/')
             }
         }
-
-        List<String> gppCmd = [
-            eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin/g++.exe" : 'g++'
-        ]
-        gppCmd.addAll(pegaFlamasCompBib(alvo, 'X86-64', 'Debug'))
-        gppCmd.addAll(fontes)
-        gppCmd.addAll(pegaFlamasLinkBib(alvo, 'X86-64', 'Debug', true))
-        gppCmd << '-o' << "\"${exeTestArq.absolutePath.replace('\\', '/')}\""
+        
+        AuxiliarCppRecursosExternos.compilarELinkarLocal(
+            projDir.asFile, buildDirProv.get().asFile, osAlvo, 'X86-64', 'Debug',
+            winDiscProv.get(),
+            pegaFlamasCompBib(alvo, 'X86-64', 'Debug'),
+            fontes,
+            pegaFlamasLinkBib(alvo, 'X86-64', 'Debug', true),
+            exeTestArq
+        )
 
         String dirDireto = eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin" : null
-        List<String> cmdComp = AuxiliarCppRecursosExternos.comandoRemoto(
-            eWindowsProv.get(), eLinuxProv.get(), osAlvo, [gppCmd.join(' ')],
-            projDir.asFile, null, null, null, dirDireto
-        )
-        Process procComp = cmdComp.execute()
-        procComp.waitForProcessOutput(System.out, System.err)
-        if (procComp.exitValue() != 0) {
-            throw new GradleException(
-                "Falha ao compilar testes da biblioteca '${nomeModProv.get()}'!"
-            )
-        }
-
         List<String> runCmd = eWindowsProv.get()
             ? ["cd /d \"${testDir.absolutePath}\"", '&&', nomeExe]
             : ["cd '${testDir.absolutePath}'", '&&', "./${nomeExe}"]
-        Process procTest = AuxiliarCppRecursosExternos.comandoRemoto(
-            eWindowsProv.get(), eLinuxProv.get(), osAlvo, runCmd,
-            projDir.asFile, null, null, null, dirDireto
-        ).execute()
-        procTest.waitForProcessOutput(System.out, System.err)
-        if (procTest.exitValue() != 0) {
-            throw new GradleException("Os testes unitários de '${nomeModProv.get()}' falharam.")
-        }
+        AuxiliarCppRecursosExternos.executar(
+            AuxiliarCppRecursosExternos.comandoRemoto(
+                eWindowsProv.get(), eLinuxProv.get(), osAlvo, runCmd,
+                projDir.asFile, null, null, null, dirDireto
+            ), null, "Os testes unitários de '${nomeModProv.get()}' falharam."
+        )
     }
 }
 // Integração com as tasks nativas do plugin cpp-library

@@ -336,7 +336,7 @@ tasks.register('submitWeb') {
         println ">> INFO: ${hashesMap.size()} arquivos no servidor."
         // Deleta arquivos velhos
         if (!deletarArqs.isEmpty()) {
-            println ">> INFO: Encontrados ${deletarArqs.size()} arquivos antigos. Limpando..."
+            println ">> INFO: Limpando ${deletarArqs.size()} arquivos antigos encontrados"
             // Monta os caminhos absolutos protegidos por aspas
             Process processoRemove = [
                 'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}", 
@@ -354,7 +354,7 @@ tasks.register('submitWeb') {
         if (arqsMap.isEmpty()) {
             println '>> INFO: Nenhum arquivo foi modificado. Servidor já está 100% atualizado!'
         } else {
-            println ">> INFO: ${arqsMap.size()} alterações. Começando transferências..."
+            println ">> INFO: ${arqsMap.size()} alterações. Começando transferências"
             // Garante que a pasta base existe no servidor
             Process processoMkdir = [
                 'ssh', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}", "mkdir -p ${dir}/lib"
@@ -379,7 +379,7 @@ tasks.register('submitWeb') {
         }
 
         if (servico) {
-            println ">> INFO: Reiniciando o serviço '${servico}' no servidor..."
+            println ">> INFO: Reiniciando o serviço '${servico}' no servidor"
             Process processoReinicio = [
                 'ssh', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}", 
                 "systemctl restart ${servico}" 

@@ -18,7 +18,7 @@ Provider<String> cppEntregaOProv = progPropsProv.map {
 Provider<Directory> buildDirProv = layout.buildDirectory
 Provider<Directory> deployDirProv = buildDirProv.dir('distributions')
 Provider<Directory> instllDirProv = buildDirProv.dir('install')
-Provider<Directory> genDirProv = buildDirProv.dir('tmp/generated')
+Provider<Directory> genDirProv = buildDirProv.dir('generated')
 Provider<Set<FileSystemLocation>> cppBibsProv = configurations.named('cppBibClasspath').flatMap { 
     Configuration cfg -> cfg.elements 
 }
@@ -41,6 +41,7 @@ Provider<String> linWebDirProv = localPropsProv.map { Map<String, String> props 
 }
 Provider<String> winDiscProv = localPropsProv.map { it.getOrDefault('unidade.win', 'C') }
 Provider<Directory> asseiosDirProv = layout.settingsDirectory.dir(astNomeProv)
+Provider<RegularFile> pchArqProv = projDirProv.map { it.file('pch.hpp') }
 // Delegação para AuxiliarCppRecursosExternos.comandoRemoto
 Closure<List<String>> comandoRemoto = { String os, List<String> entradaCmds, String extDir = null ->
     return AuxiliarCppRecursosExternos.comandoRemoto(
@@ -55,10 +56,11 @@ Closure<List<String>> comandoRemoto = { String os, List<String> entradaCmds, Str
 Closure<List<String>> pegaFlamasCompWeb = { String alvo, String arqtt, String config, Boolean eRemot 
     ->
     List<String> extras = ['-DASIO_STANDALONE']
-    if (alvo.toLowerCase() == 'linux') { extras << '-I/usr/include/jsoncpp' }
     if (alvo.toLowerCase() == 'windows') {
-        extras.addAll(['-D_WIN32_WINNT=0x0A00', '-DWIN32_LEAN_AND_MEAN'])
-    }
+        extras.addAll([
+            '-D_WIN32_WINNT=0x0A00', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-Wa,-mbig-obj'
+        ])
+    } else if (alvo.toLowerCase() == 'linux') extras << '-I/usr/include/jsoncpp'
 
     return AuxiliarCppRecursosExternos.pegaFlamasComp(
         projDirProv.get().asFile,
@@ -70,7 +72,6 @@ Closure<List<String>> pegaFlamasCompWeb = { String alvo, String arqtt, String co
         cppBibsProv.get().collect { it.asFile }
     )
 }
-
 // Coleta as flamas de linkagem separadas em estáticas e dinâmicas
 Closure<List<String>> pegaFlamasLinkWeb = { String alvo, String arqtt, String config, Boolean eTeste 
     ->
@@ -142,53 +143,53 @@ tasks.register('syncToLinuxWeb') {
     description = 'Sincroniza os fontes do servidor C++ Web para a VM Linux via SSH'
     onlyIf { eWindowsProv.get() }
 
+    Provider<RegularFile> stampProv = buildDirProv.map { 
+        it.file('cache/stamps/sync-linux-web.stamp') 
+    }
+
     mustRunAfter tasks.named('criaAsseios')
     inputs.files(tasks.named('criaAsseios'))
     inputs.dir srcDirProv
     inputs.dir asseiosDirProv
     inputs.files cppBibsProv
-    outputs.upToDateWhen { true }
+    outputs.file(stampProv)
 
     doFirst {
-        Process procDir = comandoRemoto(
-            'linux', ['mkdir', '-p', "${linWebDirProv.get()}/build/tmp"]
-        ).execute()
-        procDir.waitForProcessOutput(System.out, System.err)
-        if (procDir.exitValue() != 0) {
-            throw new GradleException('Falha ao preparar diretórios C++ Web na VM Linux!')
-        }
+        String base = linWebDirProv.get()
+        AuxiliarCppRecursosExternos.executar(
+            comandoRemoto('linux', [
+                "rm -rf '${base}/src' '${base}/bibs' && mkdir -p '${base}/build'"
+            ]), null, 'Falha ao preparar diretórios C++ Web na VM Linux!'
+        )
     }
 
     doLast {
         String sshAcesso = "${linDonoProv.get()}@${linSedeProv.get()}"
         String base = linWebDirProv.get()
-        Directory projDir = projDirProv.get()
+        File projDir = projDirProv.get().asFile
+        List<String> scpBase = ['scp', '-r', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES
 
-        println '>> INFO: [Linux Web] Enviando arquivos fonte e recursos...'
-        Process procSrc = (['scp', '-r', '-p',
-            projDir.dir('src').asFile.absolutePath.replace(File.separator, '/'),
-            asseiosDirProv.get().asFile.absolutePath.replace(File.separator, '/'),
+        println '>> INFO: [Linux Web] Enviando arquivos fonte e recursos'
+        AuxiliarCppRecursosExternos.executar(scpBase + [
+            AuxiliarCppRecursosExternos.caminhoScp(projDir, new File(projDir, 'src')),
+            AuxiliarCppRecursosExternos.caminhoScp(projDir, asseiosDirProv.get().asFile),
             "${sshAcesso}:${base}/"
-        ]).execute(null, projDir.asFile)
-        procSrc.waitForProcessOutput(System.out, System.err)
-        if (procSrc.exitValue() != 0) { 
-            throw new GradleException('Falha no upload dos fontes Web!') 
-        }
+        ], projDir, 'Falha no upload dos fontes Web!')
 
-        println '>> INFO: [Linux Web] Enviando headers gerados...'
-        Process procGen = (['scp', '-r', '-p',
-            genDirProv.get().asFile.absolutePath.replace(File.separator, '/'),
-            "${sshAcesso}:${base}/build/tmp/"
-        ]).execute(null, projDir.asFile)
-        procGen.waitForProcessOutput(System.out, System.err)
-        if (procGen.exitValue() != 0) { 
-            throw new GradleException('Falha no upload dos headers gerados!') 
-        }
+        println '>> INFO: [Linux Web] Enviando headers gerados'
+        AuxiliarCppRecursosExternos.executar(scpBase + [
+            AuxiliarCppRecursosExternos.caminhoScp(projDir, genDirProv.get().asFile),
+            "${sshAcesso}:${base}/build/"
+        ], projDir, 'Falha no upload dos headers gerados!')
 
         AuxiliarCppRecursosExternos.sincronizaBibs(
-            comandoRemoto, 'linux', sshAcesso, base, projDir.asFile,
+            comandoRemoto, 'linux', sshAcesso, base, projDir,
             cppBibsProv.get().collect { it.asFile }
         )
+
+        File stamp = stampProv.get().asFile
+        stamp.parentFile.mkdirs()
+        stamp.setText(System.currentTimeMillis().toString(), 'UTF-8')
 
         println '>> INFO: Sincronização C++ Web para Linux concluída!'
     }
@@ -196,7 +197,7 @@ tasks.register('syncToLinuxWeb') {
 // Centralização de compilação do servidor C++ Web (64-bit)
 Closure<Void> cbuildWeb = { Task tarefa, String alvo, String config ->
     String osAlvo = alvo.toLowerCase()
-    String appDir = "main/${config}/${osAlvo}/x86-64/lib"
+    String appDir = "main/${config}/${osAlvo}/x86-64/lib".toLowerCase()
     boolean eRemoto = (osAlvo == 'linux' && eWindowsProv.get())
 
     tarefa.group = 'Web Actions'
@@ -210,69 +211,52 @@ Closure<Void> cbuildWeb = { Task tarefa, String alvo, String config ->
     } else {
         tarefa.inputs.files(tasks.named('criaAsseios'))
     }
+    tarefa.inputs.file(pchArqProv).optional()
 
     Provider<RegularFile> saidaLocalProv = (osAlvo == 'linux' && config == 'Release')
-        ? deployDirProv.zip(appNomeProv) { 
-            Directory dir, String nome -> dir.file(nome.toLowerCase()) 
-        }
-        : instllDirProv.zip(appNomeProv) { Directory dir, String nome ->
+        ? deployDirProv.zip(appNomeProv) { Directory dir, String nome -> 
+            dir.file(nome.toLowerCase()) 
+        } : instllDirProv.zip(appNomeProv) { Directory dir, String nome ->
             String nomeExe = osAlvo == 'windows' ? "${nome}Web.exe" : "${nome}Web"
             dir.file("${appDir}/${nomeExe}")
         }
     tarefa.outputs.file(saidaLocalProv)
 
     tarefa.doLast {
-        Directory projDir = projDirProv.get()
-        List<String> gppFlamas = []
-
-        if (osAlvo == 'windows') {
-            gppFlamas << "${winDiscProv.get()}:/msys64/ucrt64/bin/g++.exe"
-        } else {
-            gppFlamas << 'g++'
-        }
-
-        gppFlamas.addAll(pegaFlamasCompWeb(alvo, 'X86-64', config, eRemoto))
-        gppFlamas.addAll(AuxiliarCppRecursosExternos.coletaFontesCpp(
-            projDir.asFile, eRemoto, cppBibsProv.get().collect { it.asFile }
-        ))
-        gppFlamas.addAll(pegaFlamasLinkWeb(alvo, 'X86-64', config, false))
-
+        File projDir = projDirProv.get().asFile
+        List<String> compFlags = pegaFlamasCompWeb(alvo, 'X86-64', config, eRemoto)
+        List<String> fontes = AuxiliarCppRecursosExternos.coletaFontesCpp(
+            projDir, eRemoto, cppBibsProv.get().collect { it.asFile }
+        )
+        List<String> linkFlags = pegaFlamasLinkWeb(alvo, 'X86-64', config, false)
         File saidaLocal = saidaLocalProv.get().asFile
-        String saidaComp
-        if (eRemoto) {
-            String dirRemoto = "build/install/${appDir}"
-            Process procMk = comandoRemoto('linux', ["mkdir -p '${dirRemoto}'"]).execute()
-            procMk.waitForProcessOutput(System.out, System.err)
-            saidaComp = "${dirRemoto}/${saidaLocal.name}"
-        } else {
-            saidaLocal.parentFile.mkdirs()
-            saidaComp = saidaLocal.absolutePath.replace('\\', '/')
-        }
-        gppFlamas << '-o' << "\"${saidaComp}\""
+        File pchArq = pchArqProv.get().asFile
+        String pch = pchArq.isFile() ? pchArq.getText('UTF-8') : null
 
-        println ">> INFO: Compilando C++ Web [${alvo}-${config}]..."
-        String dirDireto = (eWindowsProv.get() && osAlvo == 'windows')
-            ? "${winDiscProv.get()}:/msys64/ucrt64/bin"
-            : null
-        Process procComp = comandoRemoto(osAlvo, [gppFlamas.join(' ')], dirDireto).execute()
-        procComp.waitForProcessOutput(System.out, System.err)
-        if (procComp.exitValue() != 0) {
-            throw new GradleException("Falha na compilação do C++ Web [${alvo}-${config}]")
-        }
-        // Se compilou na VM Linux a partir do Windows, traz o binário para distributions/ local
-        if (eRemoto) {
-            saidaLocal.parentFile.mkdirs()
+        println ">> INFO: Compilando C++ Web [${alvo}-${config}]"
+        if (!eRemoto) {
+            AuxiliarCppRecursosExternos.compilarELinkarLocal(
+                projDir, buildDirProv.get().asFile, osAlvo, 'X86-64', config, winDiscProv.get(), 
+                compFlags, fontes, linkFlags, saidaLocal, pch
+            )
+        } else {
             String sshAcesso = "${linDonoProv.get()}@${linSedeProv.get()}"
             String base = linWebDirProv.get()
-            Process procPull = ([
-                'scp', '-p',
-                "${sshAcesso}:${base}/${saidaComp}",
-                saidaLocal.absolutePath.replace('\\', '/')
-            ]).execute(null, projDir.asFile)
-            procPull.waitForProcessOutput(System.out, System.err)
-            if (procPull.exitValue() != 0) {
-                throw new GradleException('Falha ao baixar o binário Linux Web da VM!')
-            }
+            String saidaRemota = "build/install/${appDir}/${saidaLocal.name}"
+
+            AuxiliarCppRecursosExternos.compilarELinkarRemotoLinux(
+                comandoRemoto, sshAcesso, base, projDir, buildDirProv.get().asFile,
+                'X86-64', config, compFlags, fontes, linkFlags, saidaRemota, pch
+            )
+
+            saidaLocal.parentFile.mkdirs()
+            AuxiliarCppRecursosExternos.executar(
+                ['scp', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                    "${sshAcesso}:${base}/${saidaRemota}",
+                    AuxiliarCppRecursosExternos.caminhoScp(projDir, saidaLocal)
+                ],
+                projDir, 'Falha ao baixar o binário Linux Web da VM!'
+            )
         }
 
         println ">> INFO: Sucesso! Binário C++ Web salvo em: ${saidaLocal.absolutePath}"
@@ -307,11 +291,11 @@ tasks.register('runWeb') {
         ProcessBuilder pb
         if (eWindowsProv.get()) {
             pb = new ProcessBuilder('cmd', '/c', 'start', 'cmd', '/k', exeArq.name)
-            pb.environment().put(
-                'PATH', 
-                "${winDiscProv.get()}:/msys64/ucrt64/bin" 
-                    + File.pathSeparator + pb.environment().get('PATH')
-            )
+            Map<String, String> amb = pb.environment()
+            String chavePath = amb.keySet().find { it.equalsIgnoreCase('PATH') } ?: 'PATH'
+            String novoPath = "${winDiscProv.get()}:\\msys64\\ucrt64\\bin" +
+                File.pathSeparator + (amb.get(chavePath) ?: '')
+            amb.put(chavePath, novoPath)
         } else {
             pb = new ProcessBuilder('sh', '-c', "./\"${exeArq.name}\" &")
         }
@@ -330,6 +314,7 @@ tasks.register('testWeb') {
     inputs.dir(srcDirProv.map { it.dir('main') })
     inputs.dir(srcDirProv.map { it.dir('test') })
     inputs.files cppBibsProv
+    inputs.file(pchArqProv).optional()
     outputs.upToDateWhen { false }
 
     doLast {
@@ -356,30 +341,23 @@ tasks.register('testWeb') {
                 }
             }
         }
+        File pchArq = pchArqProv.get().asFile
+        String pch = pchArq.isFile() ? pchArq.getText('UTF-8') : null
 
-        List<String> gppCmd = [
-            eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin/g++.exe" : 'g++'
-        ]
-        gppCmd.addAll(pegaFlamasCompWeb(alvo, 'X86-64', 'Debug', false))
-        gppCmd.addAll(fontes)
-        gppCmd.addAll(pegaFlamasLinkWeb(alvo, 'X86-64', 'Debug', true))
-        gppCmd << '-o' << "\"${exeTestArq.absolutePath.replace('\\', '/')}\""
+        AuxiliarCppRecursosExternos.compilarELinkarLocal(
+            projDir.asFile, buildDirProv.get().asFile, osAlvo, 'X86-64', 'Debug', winDiscProv.get(),
+            pegaFlamasCompWeb(alvo, 'X86-64', 'Debug', false), fontes,
+            pegaFlamasLinkWeb(alvo, 'X86-64', 'Debug', true), exeTestArq, pch
+        )
 
         String dirDireto = eWindowsProv.get() ? "${winDiscProv.get()}:/msys64/ucrt64/bin" : null
-        Process procComp = comandoRemoto(osAlvo, [gppCmd.join(' ')], dirDireto).execute()
-        procComp.waitForProcessOutput(System.out, System.err)
-        if (procComp.exitValue() != 0) {
-            throw new GradleException('Falha ao compilar os testes C++ Web!')
-        }
-
         List<String> runCmd = eWindowsProv.get()
             ? ["cd /d \"${testDir.absolutePath}\"", '&&', nomeExe]
             : ["cd '${testDir.absolutePath}'", '&&', "./${nomeExe}"]
-        Process procTest = comandoRemoto(osAlvo, runCmd, dirDireto).execute()
-        procTest.waitForProcessOutput(System.out, System.err)
-        if (procTest.exitValue() != 0) {
-            throw new GradleException('Os testes unitários do C++ Web falharam.')
-        }
+        AuxiliarCppRecursosExternos.executar(
+            comandoRemoto(osAlvo, runCmd, dirDireto),
+            null, 'Os testes unitários do C++ Web falharam.'
+        )
     }
 }
 // Limpa builds locais e da VM Linux do servidor C++ Web
@@ -387,19 +365,20 @@ tasks.register('cleanWeb') {
     group = 'Web Actions'
     description = 'Limpa os diretórios de build do C++ Web localmente e na VM Linux'
     outputs.upToDateWhen { false }
+    destroyables.register(buildDirProv)
 
     doLast {
         File dirLocal = buildDirProv.get().asFile
         if (dirLocal.exists()) {
-            println '>> INFO: [Local] Limpando diretório de build C++ Web...'
+            println '>> INFO: [Local] Limpando diretório de build C++ Web'
             dirLocal.deleteDir()
         }
         if (eWindowsProv.get() && linWebDirProv.isPresent()) {
             try {
-                println '>> INFO: [Linux Web] Limpando diretório remoto via SSH...'
-                comandoRemoto(
+                println '>> INFO: [Linux Web] Limpando diretório remoto via SSH'
+                AuxiliarCppRecursosExternos.executar(comandoRemoto(
                     'linux', ["rm -rf '${linWebDirProv.get()}/build'"]
-                ).execute().waitForProcessOutput(System.out, System.err)
+                ))
             } catch (Exception e) {
                 println '>> AVISO: Não foi possível limpar a VM Linux. Ela pode estar desligada.'
             }
@@ -433,52 +412,43 @@ tasks.register('submitWeb') {
             throw new GradleException("Binário Linux não encontrado em: ${binLocal.absolutePath}")
         }
 
-        // Calcula MD5 local e compara com o binário remoto
-        if (hashesMap[caminhoRel] != AuxiliarGeralHash.calcularMd5(arquivo)) {
-            arqsMap << [arq: arquivo, dir: caminhoRel]
-        }
-
-        ByteArrayOutputStream saidaHash = new ByteArrayOutputStream()
-        ByteArrayOutputStream erroHash = new ByteArrayOutputStream()
-        Process procHash = [
-            'ssh', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}",
-            "md5sum '${dir}/${binNome}' 2>/dev/null | awk '{print \$1}' || true"
-        ].execute()
-        procHash.waitForProcessOutput(saidaHash, erroHash)
-        String md5Remoto = saidaHash.toString(java.nio.charset.StandardCharsets.UTF_8).trim()
+        String md5Local = AuxiliarGeralHash.calcularMd5(binLocal)
+        String md5Remoto = AuxiliarCppRecursosExternos.executar(
+            ['ssh', '-n'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                "${dono}@${sede}",
+                "md5sum '${dir}/${binNome}' 2>/dev/null | awk '{print \$1}' || true"
+            ], null, null, null, true
+        ).trim()
 
         if (md5Local == md5Remoto) {
             println '>> INFO: Binário C++ Web idêntico ao do servidor. Nada a enviar!'
             return
         }
 
-        println ">> INFO: Enviando '${binNome}' (${(binLocal.length() / 1024).toInteger()} KB)..."
-        Process procMk = [
-            'ssh', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}", "mkdir -p '${dir}'"
-        ].execute()
-        procMk.waitForProcessOutput(System.out, System.err)
-        // Envia para arquivo temporário e substitui atomicamente
-        Process procScp = [
-            'scp', '-o', 'StrictHostKeyChecking=no',
-            binLocal.absolutePath,
-            "${dono}@${sede}:${dir}/${binNome}.novo"
-        ].execute()
-        procScp.waitForProcessOutput(System.out, System.err)
-        if (procScp.exitValue() != 0) {
-            throw new GradleException("Falha ao transferir binário: ${binNome}")
-        }
+        println ">> INFO: Enviando '${binNome}' (${(binLocal.length() / 1024).toInteger()} KB)"
+        AuxiliarCppRecursosExternos.executar(
+            ['ssh', '-n'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                "${dono}@${sede}", "mkdir -p '${dir}'"
+            ], null, 'Falha ao criar diretório no servidor remoto!'
+        )
+
+        File projDir = projDirProv.get().asFile
+        AuxiliarCppRecursosExternos.executar(
+            ['scp', '-p'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                AuxiliarCppRecursosExternos.caminhoScp(projDir, binLocal),
+                "${dono}@${sede}:${dir}/${binNome}.novo"
+            ], projDir, "Falha ao transferir binário: ${binNome}"
+        )
 
         String cmdTroca = "chmod +x '${dir}/${binNome}.novo' && " +
             "mv -f '${dir}/${binNome}.novo' '${dir}/${binNome}'"
         if (servico) { cmdTroca += " && systemctl restart ${servico}" }
 
-        Process procAtiva = [
-            'ssh', '-o', 'StrictHostKeyChecking=no', "${dono}@${sede}", cmdTroca
-        ].execute()
-        procAtiva.waitForProcessOutput(System.out, System.err)
-        if (procAtiva.exitValue() != 0) {
-            throw new GradleException('Falha ao ativar binário ou reiniciar o serviço no servidor!')
-        }
+        AuxiliarCppRecursosExternos.executar(
+            ['ssh', '-n'] + AuxiliarCppRecursosExternos.SSH_OPCOES + [
+                "${dono}@${sede}", cmdTroca
+            ], null, 'Falha ao ativar binário ou reiniciar o serviço no servidor!'
+        )
 
         println '>> INFO: Deploy C++ Web concluído e serviço reiniciado!'
     }

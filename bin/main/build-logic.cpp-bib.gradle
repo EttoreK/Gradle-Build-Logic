@@ -43,7 +43,6 @@ library {
     source.from fileTree(dir: 'src/main/bib/cpp', include: '**/*.cpp')
     privateHeaders.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaHeadersBibs(it) }
     publicHeaders.from 'src/main/headers'
-    privateHeaders.from 'src/main/headers'
 
     File bibBase = layout.projectDirectory.dir('src/main/bib').asFile
     if (bibBase.exists()) {
