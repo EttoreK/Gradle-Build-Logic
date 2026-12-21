@@ -36,13 +36,9 @@ application {
 
     privateHeaders.from 'src/main/headers'
     privateHeaders.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaHeadersBibs(it) }
-    
-    File bibBase = layout.projectDirectory.dir('src/main/bib').asFile
-    if (bibBase.exists()) {
-        privateHeaders.from(bibBase) // adiciona a raiz do bib
-         // Adiciona cada subpasta encontrada dinamicamente
-        bibBase.eachDirRecurse { subPasta -> privateHeaders.from(subPasta) }
-    }
+    privateHeaders.from AuxiliarCppRecursosExternos.coletaDirsBib(
+        layout.projectDirectory.dir('src/main/bib').asFile
+    )
 }
 // Configuração dos Testes
 unitTest {

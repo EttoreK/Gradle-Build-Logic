@@ -23,6 +23,26 @@ abstract class AuxiliarCppRecursosExternos {
         return bibMainDir.parentFile?.parentFile?.name ?: bibMainDir.name
     }
 
+    static List<File> coletaDirsBib(File bibDir) {
+        List<File> dirs = []
+        if (!bibDir.exists()) { return dirs }
+        dirs << bibDir
+        (bibDir.listFiles()?.findAll { it.isDirectory() }?.sort { it.name } ?: []).each { 
+            File sub -> if (sub.name.startsWith('.') || sub.name == 'cpp') { return }
+            File incDir = new File(sub, 'include')
+            File srcDir = new File(sub, 'src')
+            if (incDir.isDirectory()) {
+                dirs << incDir
+            } else if (srcDir.isDirectory()) {
+                dirs << srcDir
+            } else {
+                dirs << sub
+            }
+        }
+
+        return dirs
+    }
+
     static String executar(List<String> cmd, File dirTrabalho = null, String msgErro = null,
         String dirBinWin = null, boolean capturar = false
     ) {
@@ -251,18 +271,11 @@ abstract class AuxiliarCppRecursosExternos {
     // Coleta flamas -I de src/main/bib e das bibliotecas declaradas em cppBib
     static List<String> coletaIncludesBib(File projDir, boolean eRemoto, List<File> bibsDirs = []) {
         List<String> flamas = []
-        File bibDir = new File(projDir, 'src/main/bib')
-        if (bibDir.exists()) {
-            flamas.addAll(['-isystem',
-                eRemoto ? 'src/main/bib' : "${bibDir.absolutePath.replace(File.separator, '/')}"
-            ])
-            bibDir.eachDirRecurse { File dir ->
-                String rel = projDir.toPath().relativize(dir.toPath()).toString()
-                flamas.addAll(['-isystem', eRemoto
-                    ? rel.replace(File.separator, '/') 
-                    : dir.absolutePath.replace(File.separator, '/')
-                ])
-            }
+        coletaDirsBib(new File(projDir, 'src/main/bib')).each { File dir ->
+            String caminho = eRemoto
+                ? projDir.toPath().relativize(dir.toPath()).toString().replace(File.separator, '/')
+                : dir.absolutePath.replace(File.separator, '/')
+            flamas.addAll(['-isystem', caminho])
         }
 
         bibsDirs.each { File bibMainDir ->
@@ -277,21 +290,15 @@ abstract class AuxiliarCppRecursosExternos {
                 )
             }
 
-            File subBibDir = new File(bibMainDir, 'bib')
-            if (subBibDir.exists()) {
-                flamas.addAll(['-isystem', eRemoto 
-                    ? "bibs/${nome}/src/main/bib"
-                    : subBibDir.absolutePath.replace(File.separator, '/')
-                ])
-                subBibDir.eachDirRecurse { File dir ->
-                    String rel = bibMainDir.toPath().relativize(dir.toPath()).toString()
-                    flamas.addAll(['-isystem', eRemoto
-                        ? "bibs/${nome}/src/main/${rel.replace(File.separator, '/')}"
-                        : dir.absolutePath.replace(File.separator, '/')
-                    ])
-                }
+            coletaDirsBib(new File(bibMainDir, 'bib')).each { File dir ->
+                String caminho = eRemoto ? "bibs/${nome}/src/main/" +
+                    bibMainDir.toPath().relativize(dir.toPath()).toString().replace(
+                        File.separator, '/'
+                    ) : dir.absolutePath.replace(File.separator, '/')
+                flamas.addAll(['-isystem', caminho])
             }
         }
+
         return flamas
     }
     // Coleta arquivos .cpp locais e das bibliotecas declaradas em cppBib
@@ -525,11 +532,7 @@ abstract class AuxiliarCppRecursosExternos {
             List<File> dirs = []
             File hdr = new File(loc.asFile, 'headers')
             if (hdr.exists()) { dirs << hdr }
-            File bib = new File(loc.asFile, 'bib')
-            if (bib.exists()) {
-                dirs << bib
-                bib.eachDirRecurse { File sub -> dirs << sub }
-            }
+            dirs.addAll(coletaDirsBib(new File(loc.asFile, 'bib')))
             return dirs
         }
     }
@@ -597,7 +600,7 @@ abstract class AuxiliarCppRecursosExternos {
             if (precisaRecompilarObj(projDir, pchHdr, pchGch, pchDep)) {
                 println ">> INFO: Gerando PCH [${osAlvo}-${arqtt}-${config}]"
                 List<String> cmdPch = [gpp] + compFlags + [
-                    '-MMD', '-MP', '-MF', pchDep.absolutePath.replace('\\', '/'),
+                    '-MD', '-MP', '-MF', pchDep.absolutePath.replace('\\', '/'),
                     '-x', 'c++-header',
                     pchHdr.absolutePath.replace('\\', '/'),
                     '-o', pchGch.absolutePath.replace('\\', '/')
@@ -754,7 +757,7 @@ abstract class AuxiliarCppRecursosExternos {
         mk << "all: \$(TARGET)\n\n"
         if (pchAtivo) {
             mk << "\$(PCH_GCH): \$(PCH_HDR)\n"
-            mk << "\t\$(CXX) \$(CXXFLAGS) -MMD -MP -MF \$(PCH_DEP) -x c++-header \$< -o \$@\n\n"
+            mk << "\t\$(CXX) \$(CXXFLAGS) -MD -MP -MT \$(PCH_GCH) -MF \$(PCH_DEP) -x c++-header \$< -o \$@\n\n"
         }
         mk << "\$(TARGET): \$(OBJS) \$(EXTRA_OBJS)\n"
         mk << "\t@mkdir -p \$(dir \$@)\n"

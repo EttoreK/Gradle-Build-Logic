@@ -43,12 +43,9 @@ library {
     source.from fileTree(dir: 'src/main/bib/cpp', include: '**/*.cpp')
     privateHeaders.from cppBibsProv.map { AuxiliarCppRecursosExternos.coletaHeadersBibs(it) }
     publicHeaders.from 'src/main/headers'
-
-    File bibBase = layout.projectDirectory.dir('src/main/bib').asFile
-    if (bibBase.exists()) {
-        privateHeaders.from(bibBase)
-        bibBase.eachDirRecurse { File subPasta -> privateHeaders.from(subPasta) }
-    }
+    privateHeaders.from AuxiliarCppRecursosExternos.coletaDirsBib(
+        layout.projectDirectory.dir('src/main/bib').asFile
+    )
 }
 // Configuração dos Testes
 unitTest {
